@@ -1,60 +1,103 @@
-# RAG-Compass Multimodal
+# RAG Compass — Multimodal Document Intelligence
 
-**Adaptive Retrieval, Reasoning & Evidence Intelligence**
+**A local-first research assistant for querying PDF collections with retrieval, evidence tracing and optional model-generated answers.**
 
-RAG-Compass is a local-first research assistant for querying PDF libraries. It combines a FastAPI backend, React workspace, layout-aware PDF ingestion, hybrid retrieval, adaptive query planning, source-linked evidence and optional local/cloud generation.
+RAG Compass combines document ingestion, retrieval planning and source-linked evidence in a web application. The project explores how adaptive query preprocessing can improve the retrieval workflow while keeping the original question and retrieved evidence visible.
 
-## Research foundation: PreQRAG
+> **Research note:** This implementation is inspired by PreQRAG; it is not a reproduction of the complete research system. No retrieval-quality improvement is claimed without a controlled, labelled evaluation.
 
-The adaptive query-preprocessing stage is inspired by Martinez, Riano & Fang (2025), *PreQRAG – Classify and Rewrite for Enhanced RAG* (arXiv:2506.17493; SIGIR 2025 LiveRAG Challenge). It classifies the information need as single-document or multi-document (using the configured model, with a deterministic heuristic fallback), rewrites single-document questions and decomposes multi-document questions into focused sub-questions. The original question is retained, query count is bounded, retrieval is run per query and results are fused with Reciprocal Rank Fusion (RRF). Deterministic planning is the fallback when a model provider is absent or fails.
+## Overview
 
-This is a focused implementation inspired by the paper, not a reproduction of its full system or reported results. No performance improvement is claimed without controlled evaluation on a manually reviewed benchmark.
+- **Backend:** FastAPI
+- **Frontend:** React
+- **Document processing:** page-aware PDF text extraction, table extraction and embedded raster-figure extraction
+- **Retrieval:** FastEmbed text embeddings with hybrid BM25 and dense retrieval
+- **Query planning:** PreQRAG-inspired classification, rewrite and decomposition, with deterministic fallback
+- **Evidence:** page-linked results, retrieval traces and Reciprocal Rank Fusion (RRF)
+- **Generation:** optional Ollama or OpenAI-compatible endpoint; evidence-only fallback is available
+- **Deployment:** Docker Compose
 
-## Run the application
+## How it works
 
-Requirements: Docker with Compose, or Python 3.11+ and Node 20+ for local development.
-
-    docker compose up --build
-
-- Web app: http://localhost:3000
-- API: http://localhost:8000
-- API docs: http://localhost:8000/docs
-
-For local development, install backend and frontend dependencies as described in backend/README.md.
+1. **Ingest** — upload PDFs and extract page-aware text, tables and embedded figures.
+2. **Enrich** — optionally describe figures with a compatible vision model or extract text using OCR.
+3. **Plan** — classify the question as single-document or multi-document; rewrite or decompose it when appropriate.
+4. **Retrieve** — search each planned query using BM25 and dense retrieval.
+5. **Fuse** — combine ranked results with Reciprocal Rank Fusion.
+6. **Inspect** — review page-linked evidence and the retrieval trace before relying on an answer.
+7. **Answer** — use a configured local/cloud model, or return evidence without generated prose.
 
 ## Current capabilities
 
 - Upload, list, select and delete PDF documents.
-- Page-aware text extraction, table extraction and embedded raster figure extraction.
+- Page-aware text extraction, table extraction and embedded raster-figure extraction.
 - Optional vision-model descriptions for figures through an OpenAI-compatible vision endpoint.
 - Optional Tesseract OCR for embedded figure text.
-- Figure assets persisted locally and previewed in the web interface.
-- CPU-friendly FastEmbed text embeddings and hybrid BM25 + dense retrieval.
-- PreQRAG-inspired model-assisted query rewrite/decomposition and deterministic fallback.
-- RRF across planned queries, page-linked evidence and retrieval trace.
-- Optional Ollama or OpenAI-compatible answer generation; evidence-only fallback by default.
-- Docker Compose deployment, CI backend tests/lint, frontend production build, container builds and a real CPU embedding-model smoke test.
+- Local persistence of figure assets and previews in the web interface.
+- CPU-friendly FastEmbed embeddings and hybrid BM25 + dense retrieval.
+- Model-assisted query rewrite/decomposition with deterministic fallback.
+- RRF across planned queries, page-linked evidence and retrieval traces.
+- Optional Ollama or OpenAI-compatible answer generation.
+- Docker Compose deployment and CI checks for backend tests/lint, frontend production build, container builds and a CPU embedding-model smoke test.
 
-## Multimodal scope and honest limitations
+## Run locally with Docker
 
-The ingestion pipeline indexes text, extracted tables and raster figures. Figure evidence is represented by a model-generated description when a compatible vision model is configured, otherwise OCR text where available, plus the original stored image asset. If neither is available, the figure remains visible as an image evidence item but has only a generic retrieval description.
+**Prerequisites:** Docker Engine/Desktop with the Compose plugin.
 
-This version uses text embeddings over extracted text, table content and figure descriptions. It does not yet implement a native shared image-text embedding space such as CLIP, full page-layout graph reasoning, vector-graphic chart reconstruction, robust OCR for all scanned PDFs, or automated claim-level citation entailment. Evidence sufficiency is not yet calibrated. SQLite and in-memory retrieval target small local libraries. Authentication and multi-user isolation are not included; do not expose the service publicly.
+```bash
+git clone https://github.com/SheldonDsouzaML/Rag-Compass-Multimodal.git
+cd Rag-Compass-Multimodal
+docker compose up --build
+```
 
-## Vision configuration
+| Service | Local URL |
+| --- | --- |
+| Web application | http://localhost:3000 |
+| API | http://localhost:8000 |
+| API documentation | http://localhost:8000/docs |
 
-Set an OpenAI-compatible vision endpoint and model in the local .env file:
+For provider configuration, create a local `.env` file using the repository's environment template. Never commit API keys or credentials.
 
-    OPENAI_COMPATIBLE_BASE_URL=https://your-provider.example/v1
-    OPENAI_COMPATIBLE_API_KEY=your-secret
-    VISION_MODEL=your-vision-capable-model
+## Optional vision and answer generation
 
-The model must accept image input in chat-completions requests. For OCR fallback, install the optional Python OCR extra and the Tesseract system binary.
+The application supports an OpenAI-compatible vision endpoint. Configure the provider in your local environment:
 
-## Evaluation policy
+```env
+OPENAI_COMPATIBLE_BASE_URL=https://your-provider.example/v1
+OPENAI_COMPATIBLE_API_KEY=your-secret
+VISION_MODEL=your-vision-capable-model
+```
 
-Unit tests and CI establish software correctness only. Retrieval quality claims require a representative, manually labelled dataset and paired baseline-versus-adaptive runs with documented model versions and compute budgets.
+The selected model must accept image input in chat-completions requests. Tesseract can be installed as an optional OCR fallback. Answer generation can use Ollama or an OpenAI-compatible endpoint; the application can also operate in evidence-only mode.
 
-## Research citation
+## Research foundation
 
-Martinez, D., Riano, C., & Fang, H. (2025). *PreQRAG – Classify and Rewrite for Enhanced RAG*. SIGIR 2025 LiveRAG Challenge. https://arxiv.org/abs/2506.17493
+The adaptive query-preprocessing stage is inspired by:
+
+Martinez, D., Riano, C., & Fang, H. (2025). *PreQRAG – Classify and Rewrite for Enhanced RAG*. SIGIR 2025 LiveRAG Challenge. [arXiv:2506.17493](https://arxiv.org/abs/2506.17493).
+
+The implementation classifies information needs as single-document or multi-document, rewrites or decomposes queries, bounds the number of sub-queries, and fuses results with RRF. A deterministic planner is used when a model provider is unavailable or fails.
+
+## Evaluation and limitations
+
+Unit tests and CI validate software behaviour; they do not establish retrieval quality. Claims about retrieval performance require a representative, manually labelled dataset and paired baseline-versus-adaptive experiments with documented model versions and compute budgets.
+
+Current limitations:
+
+- Text embeddings are used for extracted text, table content and figure descriptions; there is no native shared image-text embedding space such as CLIP.
+- Full page-layout graph reasoning and vector-graphic chart reconstruction are not implemented.
+- OCR coverage for scanned PDFs is not guaranteed.
+- Claim-level citation entailment and calibrated evidence sufficiency are not yet implemented.
+- SQLite and in-memory retrieval are intended for small local libraries.
+- Authentication and multi-user isolation are not included. **Do not expose this service publicly without adding appropriate access controls.**
+
+## Development principles
+
+- Keep evidence inspectable and linked to its source page.
+- Preserve the original user query alongside any rewritten or decomposed queries.
+- Treat model output as fallible; do not present generated answers as verified facts.
+- Separate software correctness from empirical retrieval-quality claims.
+
+## License
+
+See the repository license file for licensing terms. Dataset, model and third-party service terms remain separate.
