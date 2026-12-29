@@ -14,7 +14,7 @@ def classify_block(text: str) -> str:
         return "caption"
     if _HEADING.match(value) and len(value.split()) <= 14:
         return "heading"
-    if len(value.split()) < 12:
+    if len(value.split()) < 8:
         return "short_text"
     return "paragraph"
 
