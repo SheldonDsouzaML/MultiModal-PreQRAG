@@ -221,7 +221,7 @@ export default function App() {
             {result && <section className="results">
               <div className="results-heading"><div><div className="eyebrow">— ANALYSIS COMPLETE</div><h2>Research response</h2></div><button className="secondary-button" onClick={() => setResult(null)}>Clear response <X size={14}/></button></div>
               <article className="answer-card">
-                <div className="answer-card-head"><div className="answer-mark"><Sparkles size={15}/></div><div><b>Generated synthesis</b><small>{result.generation_mode}</small></div><Status tone={verification.abstained ? "warning" : "success"}>{verification.abstained ? "ABSTAINED" : "EVIDENCE CHECKED"}</Status></div>
+                <div className="answer-card-head"><div className="answer-mark"><Sparkles size={15}/></div><div><b>Generated synthesis</b><small>{result.generation_mode}</small></div><Status tone={verification.abstained || verification.verification_mode !== "nli_cross_encoder" ? "warning" : "success"}>{verification.abstained ? "ABSTAINED" : verification.verification_mode === "nli_cross_encoder" ? "NLI REVIEW" : "CITATIONS LINKED"}</Status></div>
                 <p className="answer-text">{result.answer}</p>
                 {verification.claims?.length > 0 && <div className="claims">
                   <div className="claims-title"><ShieldCheck size={14}/> CLAIM-LEVEL REVIEW <span>{verification.claim_count} claims</span></div>
