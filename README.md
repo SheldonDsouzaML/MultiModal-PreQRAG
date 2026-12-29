@@ -45,8 +45,8 @@ RAG Compass combines document ingestion, retrieval planning and source-linked ev
 **Prerequisites:** Docker Engine/Desktop with the Compose plugin.
 
 ```bash
-git clone https://github.com/SheldonDsouzaML/Rag-Compass-Multimodal.git
-cd Rag-Compass-Multimodal
+git clone https://github.com/SheldonDsouzaML/MultiModal-PreQRAG.git
+cd MultiModal-PreQRAG
 docker compose up --build
 ```
 
