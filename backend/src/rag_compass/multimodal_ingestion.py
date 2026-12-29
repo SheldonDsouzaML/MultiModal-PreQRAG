@@ -104,12 +104,14 @@ def extract_multimodal_pdf(
             raise ValueError(f"PDF exceeds the configured {max_pages}-page limit.")
         asset_dir.mkdir(parents=True, exist_ok=True)
         elements: list[EvidenceElement] = []
+        structures_by_page: dict[int, list[dict]] = {}
         for page_index, page in enumerate(document, start=1):
             raw_blocks = [
                 {"text": block[4], "bbox": block[:4]}
                 for block in page.get_text("blocks") if len(block) >= 5 and block[4].strip()
             ]
             structure = build_page_structure(raw_blocks, page_index)
+            structures_by_page[page_index] = structure
             page_text = _clean(page.get_text("text"))
             if page_text:
                 elements.append(EvidenceElement(
@@ -190,6 +192,7 @@ def extract_multimodal_pdf(
                 ))
         with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
             for page_index, page in enumerate(pdf.pages, start=1):
+                structure = structures_by_page.get(page_index, [])
                 found_tables = page.find_tables()
                 for table_index, table in enumerate(page.extract_tables() or [], start=1):
                     table_text = _table_to_text(table)
