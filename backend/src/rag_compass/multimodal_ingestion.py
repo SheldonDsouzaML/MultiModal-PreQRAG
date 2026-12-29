@@ -130,6 +130,21 @@ def extract_multimodal_pdf(
                 asset_name = f"{uuid.uuid4().hex}-{digest}.{extension}"
                 (asset_dir / asset_name).write_bytes(image_bytes)
                 mime = "image/jpeg" if extension in {"jpg", "jpeg"} else f"image/{extension}"
+                image_rects = page.get_image_rects(image_info[0])
+                image_bbox = list(image_rects[0]) if image_rects else None
+                nearest_caption = None
+                if image_bbox:
+                    candidates = [
+                        node for node in structure if node["element_type"] == "caption"
+                    ]
+                    if candidates:
+                        nearest_caption = min(
+                            candidates,
+                            key=lambda node: abs(
+                                (node["bbox"][1] + node["bbox"][3]) / 2
+                                - (image_bbox[1] + image_bbox[3]) / 2
+                            ),
+                        )
                 description = ""
                 if vision_describer:
                     try:
@@ -144,7 +159,10 @@ def extract_multimodal_pdf(
                     page_index, "image",
                     {"image_index": image_index, "mime_type": mime,
                      "description_source": source, "description": description,
-                     "ocr_text": ocr_text},
+                     "ocr_text": ocr_text, "bbox": image_bbox,
+                     "element_id": f"p{page_index}-figure{image_index}",
+                     "related_caption_ids": [nearest_caption["element_id"]]
+                         if nearest_caption else []},
                     asset_name,
                 ))
             # Some scientific plots are drawn as PDF vectors rather than embedded
