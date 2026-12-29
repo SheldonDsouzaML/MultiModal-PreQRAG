@@ -14,6 +14,7 @@ import uuid
 import fitz
 import httpx
 import pdfplumber
+from rag_compass.document_structure import build_page_structure
 
 
 @dataclass(frozen=True)
@@ -104,11 +105,23 @@ def extract_multimodal_pdf(
         asset_dir.mkdir(parents=True, exist_ok=True)
         elements: list[EvidenceElement] = []
         for page_index, page in enumerate(document, start=1):
-            text = _clean(page.get_text("text"))
-            if text:
+            raw_blocks = [
+                {"text": block[4], "bbox": block[:4]}
+                for block in page.get_text("blocks") if len(block) >= 5 and block[4].strip()
+            ]
+            structure = build_page_structure(raw_blocks, page_index)
+            page_text = _clean(page.get_text("text"))
+            if page_text:
                 elements.append(EvidenceElement(
-                    text, page_index, "text", {"extractor": "pymupdf"}
+                    page_text, page_index, "text",
+                    {"extractor": "pymupdf", "structure": structure}
                 ))
+            for node in structure:
+                if node["element_type"] == "caption":
+                    elements.append(EvidenceElement(
+                        node["text"], page_index, "caption",
+                        {key: value for key, value in node.items() if key != "text"}
+                    ))
             for image_index, image_info in enumerate(page.get_images(full=True), start=1):
                 extracted = document.extract_image(image_info[0])
                 image_bytes = extracted["image"]
