@@ -174,19 +174,23 @@ def create_app(
         for job in store.list_ingestion_jobs(active_only=True):
             path = Path(job["source_path"])
             if job["status"] == "running":
-                if path.is_file():
-                    store.update_ingestion_job(
-                        job["job_id"], status="queued", stage="queued",
-                        message="Recovered after application restart; waiting for worker.",
-                    )
-                else:
-                    store.update_ingestion_job(
-                        job["job_id"], status="failed", stage="failed",
-                        message="Interrupted upload could not be recovered because its staged PDF is missing.",
-                        error="Staged PDF file is missing after application restart.",
-                    )
-            if path.is_file() and job["status"] in {"queued", "running"}:
+                # Page-level checkpoints are not implemented yet, so restarting
+                # an interrupted extraction from page one would waste CPU and can
+                # create duplicate user work. Fail it clearly; preserve queued jobs.
+                store.update_ingestion_job(
+                    job["job_id"], status="failed", stage="failed",
+                    message="Processing was interrupted by an application restart. Please upload this PDF again.",
+                    error="Interrupted jobs cannot yet resume from a page checkpoint.",
+                )
+                continue
+            if job["status"] == "queued" and path.is_file():
                 schedule_ingestion_job(job["job_id"], job["filename"], str(path))
+            elif job["status"] == "queued":
+                store.update_ingestion_job(
+                    job["job_id"], status="failed", stage="failed",
+                    message="Queued upload could not be recovered because its staged PDF is missing.",
+                    error="Staged PDF file is missing after application restart.",
+                )
 
     async def run_ingestion_job(job_id: str, filename: str, source_path: str):
         async with ingestion_semaphore:
