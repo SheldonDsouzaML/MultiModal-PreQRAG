@@ -1,286 +1,72 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Activity, ArrowRight, ArrowUp, BookOpen, Check, CheckCircle2, ChevronDown,
-  CircleHelp, Clock3, Command, FileImage, FilePlus2, FileText, Fingerprint,
-  FolderOpen, Gauge, Image, KeyRound, Layers3, LoaderCircle, LockKeyhole,
-  Menu, MessageSquareText, Network, Plus, Search, Settings2, ShieldCheck,
-  Sparkles, Trash2, UploadCloud, X, Zap
-} from "lucide-react";
+import { Activity, ArrowUpRight, BookOpen, CheckCircle2, ChevronDown, CircleAlert, FileImage, FileText, Fingerprint, FolderOpen, Gauge, Image, KeyRound, Layers3, LoaderCircle, LockKeyhole, Menu, MessageSquare, Plus, Search, Settings2, ShieldCheck, Sparkles, Trash2, UploadCloud, X } from "lucide-react";
 
 async function api(path, init = {}, apiKey = "") {
   const headers = new Headers(init.headers || {});
   if (apiKey) headers.set("Authorization", "Bearer " + apiKey);
   const response = await fetch(path, { ...init, headers });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || "The request could not be completed.");
-  }
+  if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || "The request could not be completed."); }
   return response.json();
 }
 const pretty = (key) => key.replaceAll("_", " ");
 const value = (item) => typeof item === "object" ? JSON.stringify(item) : String(item);
-
-function Metric({ icon: Icon, label, value: metricValue, tone = "" }) {
-  return <div className="metric"><span className={"metric-icon " + tone}><Icon size={16}/></span><div><small>{label}</small><b>{metricValue}</b></div></div>;
-}
-function Status({ children, tone = "neutral" }) {
-  return <span className={"status status-" + tone}><i/>{children}</span>;
-}
+function Status({ children, tone = "neutral" }) { return <span className={"status status-" + tone}><i/>{children}</span>; }
+function Stat({ label, value, note, icon: Icon, accent }) { return <article className="stat-card"><span className={"stat-icon " + accent}><Icon size={18}/></span><div><small>{label}</small><strong>{value}</strong><em>{note}</em></div></article>; }
 function AssetImage({ src, alt, apiKey, className }) {
-  const [objectUrl, setObjectUrl] = useState("");
-  useEffect(() => {
-    let active = true;
-    let generatedUrl = "";
-    const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
-    fetch(src, { headers }).then((response) => {
-      if (!response.ok) throw new Error("Asset unavailable");
-      return response.blob();
-    }).then((blob) => {
-      generatedUrl = URL.createObjectURL(blob);
-      if (active) setObjectUrl(generatedUrl);
-    }).catch(() => { if (active) setObjectUrl(""); });
-    return () => {
-      active = false;
-      if (generatedUrl) URL.revokeObjectURL(generatedUrl);
-    };
-  }, [src, apiKey]);
-  return objectUrl ? <img className={className} src={objectUrl} alt={alt}/> : null;
+  const [url, setUrl] = useState("");
+  useEffect(() => { let active = true, objectUrl = ""; fetch(src, { headers: apiKey ? { Authorization: "Bearer " + apiKey } : {} }).then(r => { if (!r.ok) throw new Error(); return r.blob(); }).then(blob => { objectUrl = URL.createObjectURL(blob); if (active) setUrl(objectUrl); }).catch(() => { if (active) setUrl(""); }); return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); }; }, [src, apiKey]);
+  return url ? <img className={className} src={url} alt={alt}/> : null;
 }
 
 export default function App() {
-  const [docs, setDocs] = useState([]);
-  const [selected, setSelected] = useState([]);
-  const [question, setQuestion] = useState("");
-  const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
-  const [health, setHealth] = useState(null);
-  const [active, setActive] = useState(null);
-  const [topK, setTopK] = useState(5);
-  const [apiKey, setApiKey] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [mobileNav, setMobileNav] = useState(false);
-  const input = useRef(null);
-
-  const refresh = async () => {
-    const data = await api("/api/v1/documents", {}, apiKey);
-    setDocs(data.documents || []);
-  };
-  const refreshHealth = async () => {
-    try { setHealth(await api("/api/v1/health")); }
-    catch { setHealth({ status: "offline", capabilities: {} }); }
-  };
-  useEffect(() => { refreshHealth(); }, []);
-  useEffect(() => {
-    setError("");
-    refresh().catch((e) => setError(e.message));
-  }, [apiKey]);
-
-  const capabilities = health?.capabilities || {};
-  const selectedCount = selected.length;
-  const totalChunks = useMemo(() => docs.reduce((sum, doc) => sum + (doc.chunk_count || 0), 0), [docs]);
-
-  const upload = async (files) => {
-    const file = files?.[0];
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      setError("Please select a PDF document.");
-      return;
-    }
-    setUploading(true); setError("");
-    try {
-      const form = new FormData(); form.append("file", file);
-      const document = await api("/api/v1/documents", { method: "POST", body: form }, apiKey);
-      await refresh();
-      setSelected((current) => [...new Set([...current, document.document_id])]);
-      setResult(null);
-    } catch (e) { setError(e.message || "Upload failed."); }
-    finally { setUploading(false); if (input.current) input.current.value = ""; }
-  };
-  const remove = async (id) => {
-    try {
-      await api("/api/v1/documents/" + id, { method: "DELETE" }, apiKey);
-      setSelected((current) => current.filter((value) => value !== id));
-      await refresh();
-      if (result) setResult(null);
-    } catch (e) { setError(e.message); }
-  };
-  const ask = async (event) => {
-    event.preventDefault();
-    if (question.trim().length < 3 || busy) return;
-    setBusy(true); setError(""); setResult(null);
-    try {
-      setResult(await api("/api/v1/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: question.trim(),
-          document_ids: selectedCount ? selected : null,
-          top_k: Number(topK)
-        })
-      }, apiKey));
-    } catch (e) { setError(e.message || "Query failed."); }
-    finally { setBusy(false); }
-  };
-  const reset = () => { setQuestion(""); setResult(null); setError(""); };
-  const trace = result?.retrieval_trace || {};
-  const verification = result?.claim_verification || {};
+  const [docs,setDocs]=useState([]),[selected,setSelected]=useState([]),[question,setQuestion]=useState(""),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[uploading,setUploading]=useState(false),[error,setError]=useState(""),[health,setHealth]=useState(null),[active,setActive]=useState(null),[topK,setTopK]=useState(5),[apiKey,setApiKey]=useState(""),[showSettings,setShowSettings]=useState(false),[dragging,setDragging]=useState(false),[mobileNav,setMobileNav]=useState(false),[filter,setFilter]=useState("");
+  const input=useRef(null), capabilities=health?.capabilities||{}, selectedCount=selected.length;
+  const totalChunks=useMemo(()=>docs.reduce((sum,d)=>sum+(d.chunk_count||0),0),[docs]);
+  const refresh=async()=>{const data=await api("/api/v1/documents",{},apiKey);setDocs(data.documents||[]);};
+  useEffect(()=>{api("/api/v1/health").then(setHealth).catch(()=>setHealth({status:"offline",capabilities:{}}));},[]);
+  useEffect(()=>{setError("");refresh().catch(e=>setError(e.message));},[apiKey]);
+  const upload=async(files)=>{const file=files?.[0];if(!file)return;if(!file.name.toLowerCase().endsWith(".pdf")){setError("Please select a PDF document.");return;}setUploading(true);setError("");try{const form=new FormData();form.append("file",file);const doc=await api("/api/v1/documents",{method:"POST",body:form},apiKey);await refresh();setSelected(s=>[...new Set([...s,doc.document_id])]);setResult(null);}catch(e){setError(e.message||"Upload failed.");}finally{setUploading(false);if(input.current)input.current.value="";}};
+  const remove=async(id)=>{try{await api("/api/v1/documents/"+id,{method:"DELETE"},{},apiKey);setSelected(s=>s.filter(x=>x!==id));await refresh();setResult(null);}catch(e){setError(e.message);}};
+  const ask=async(e)=>{e.preventDefault();if(question.trim().length<3||busy)return;setBusy(true);setError("");setResult(null);try{setResult(await api("/api/v1/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:question.trim(),document_ids:selectedCount?selected:null,top_k:Number(topK)})},apiKey));}catch(e){setError(e.message||"Query failed.");}finally{setBusy(false);}};
+  const trace=result?.retrieval_trace||{}, verification=result?.claim_verification||{};
+  const suggestions=["Summarise the central contribution and limitations of this paper.","Compare the methods and results across the selected papers.","Find figures or tables that support the main experimental claims."];
+  const toggle=(id)=>setSelected(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
 
   return <div className="app-shell">
-    <aside className={"sidebar " + (mobileNav ? "sidebar-open" : "")}>
-      <div className="brand">
-        <div className="brand-mark"><Command size={19}/><span/></div>
-        <div><b>PREQ<span>RAG</span></b><small>RESEARCH INTELLIGENCE</small></div>
-        <button className="mobile-close icon-button" onClick={() => setMobileNav(false)}><X size={18}/></button>
-      </div>
-      <button className="new-query" onClick={reset}><Plus size={16}/> New research session</button>
-      <div className="sidebar-section">
-        <div className="sidebar-heading"><span>DOCUMENT LIBRARY</span><span>{docs.length.toString().padStart(2, "0")}</span></div>
-        <div className="library-list">
-          {docs.length === 0 ? <div className="library-empty"><FolderOpen size={22}/><b>No documents yet</b><span>Upload research papers to start building your library.</span></div> :
-            docs.map((doc) => <div className="library-item" key={doc.document_id}>
-              <label title={doc.filename}>
-                <input type="checkbox" checked={selected.includes(doc.document_id)} onChange={() => setSelected((current) => current.includes(doc.document_id) ? current.filter((id) => id !== doc.document_id) : [...current, doc.document_id])}/>
-                <span className="file-icon"><FileText size={15}/></span>
-                <span className="file-meta"><b>{doc.filename}</b><small>{doc.page_count} pages · {doc.chunk_count} passages</small></span>
-              </label>
-              <button className="icon-button delete-button" title="Delete document" onClick={() => remove(doc.document_id)}><Trash2 size={14}/></button>
-            </div>)}
-        </div>
-      </div>
-      <div className="sidebar-bottom">
-        <div className="local-card"><div className="local-icon"><LockKeyhole size={16}/></div><div><b>Local-first workspace</b><small>Your documents stay in your configured storage.</small></div></div>
-        <div className="sidebar-foot"><span className="online-dot"/><span>API {health?.status === "ok" ? "CONNECTED" : "CHECKING"}</span><button className="icon-button" onClick={() => setShowSettings(!showSettings)} title="Settings"><Settings2 size={15}/></button></div>
-      </div>
+    <aside className={"sidebar "+(mobileNav?"sidebar-open":"")}>
+      <div className="brand"><div className="brand-mark"><Layers3 size={20}/></div><div><b>PREQRAG</b><small>DOCUMENT INTELLIGENCE</small></div><button className="mobile-close icon-button" onClick={()=>setMobileNav(false)}><X size={18}/></button></div>
+      <div className="nav-caption">WORKSPACE</div><button className="nav-item active"><Search size={17}/> Research studio <span>01</span></button><button className="nav-item" onClick={()=>document.getElementById("documents")?.scrollIntoView({behavior:"smooth"})}><BookOpen size={17}/> Document library <span>{docs.length}</span></button>
+      <div className="sidebar-rule"/><div className="sidebar-heading"><span>YOUR COLLECTION</span><span>{docs.length.toString().padStart(2,"0")}</span></div>
+      <div className="library-list">{docs.length===0?<div className="library-empty"><FolderOpen size={23}/><b>Your library is empty</b><span>Add a paper to begin building your research collection.</span></div>:docs.map(doc=><div className="library-item" key={doc.document_id}><label title={doc.filename}><input type="checkbox" checked={selected.includes(doc.document_id)} onChange={()=>toggle(doc.document_id)}/><span className="file-icon"><FileText size={15}/></span><span className="file-meta"><b>{doc.filename}</b><small>{doc.page_count} pages · {doc.chunk_count} passages</small></span></label><button className="icon-button delete-button" title="Delete document" onClick={()=>remove(doc.document_id)}><Trash2 size={14}/></button></div>)}</div>
+      <div className="sidebar-bottom"><div className="privacy-card"><LockKeyhole size={16}/><div><b>Private by design</b><small>Documents stay in your configured local storage.</small></div></div><div className="sidebar-foot"><span className="online-dot"/><span>API {health?.status==="ok"?"CONNECTED":"CHECKING"}</span><button className="icon-button" onClick={()=>setShowSettings(!showSettings)}><Settings2 size={16}/></button></div></div>
     </aside>
-    {mobileNav && <button className="nav-scrim" onClick={() => setMobileNav(false)} aria-label="Close navigation"/>}
+    {mobileNav&&<button className="nav-scrim" onClick={()=>setMobileNav(false)} aria-label="Close navigation"/>}
     <main className="main-panel">
-      <header className="topbar">
-        <div className="crumbs"><button className="icon-button mobile-menu" onClick={() => setMobileNav(true)}><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>Research assistant</b></div>
-        <div className="top-actions">
-          <Status tone={health?.status === "ok" ? "success" : "warning"}>{health?.status === "ok" ? "SYSTEM OPERATIONAL" : "CONNECTING"}</Status>
-          <button className="settings-button" onClick={() => setShowSettings(!showSettings)}><Settings2 size={15}/> Settings</button>
-        </div>
-      </header>
-
-      {showSettings && <section className="settings-panel">
-        <div><KeyRound size={17}/><div><b>API access key</b><small>Only needed if API_KEY is configured on the backend. Kept in this tab's memory.</small></div></div>
-        <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Paste Bearer API key (optional)"/>
-        <button className="icon-button" onClick={() => setShowSettings(false)}><X size={17}/></button>
-      </section>}
-
+      <header className="topbar"><div className="crumbs"><button className="icon-button mobile-menu" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><span>Workspace</span><span className="crumb-slash">/</span><b>Research studio</b></div><div className="top-actions"><Status tone={health?.status==="ok"?"success":"warning"}>{health?.status==="ok"?"All systems operational":"Connecting to API"}</Status><button className="settings-button" onClick={()=>setShowSettings(!showSettings)}><Settings2 size={16}/> Preferences</button></div></header>
+      {showSettings&&<section className="settings-panel"><div><KeyRound size={18}/><div><b>API access key</b><small>Only needed when API_KEY is configured. Kept in this tab's memory.</small></div></div><input type="password" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder="Paste Bearer API key (optional)"/><button className="icon-button" onClick={()=>setShowSettings(false)}><X size={17}/></button></section>}
       <div className="page-content">
-        <section className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow"><span/> MULTIMODAL DOCUMENT INTELLIGENCE</div>
-            <h1>Research, with<br/><em>evidence in focus.</em></h1>
-            <p>Ask questions across your PDF collection. PreQRAG plans the search, retrieves relevant passages and figures, and makes every source inspectable.</p>
-            <div className="hero-tags"><span><Zap size={13}/> Adaptive retrieval</span><span><Layers3 size={13}/> Text + visual search</span><span><ShieldCheck size={13}/> Evidence tracing</span></div>
-          </div>
-          <div className="hero-art" aria-hidden="true">
-            <div className="orb orb-one"/><div className="orb orb-two"/>
-            <div className="art-ring ring-one"/><div className="art-ring ring-two"/>
-            <div className="art-core"><Network size={38}/></div>
-            <div className="art-node node-a"><FileText size={15}/></div><div className="art-node node-b"><Image size={15}/></div><div className="art-node node-c"><Search size={15}/></div>
-          </div>
-        </section>
-
-        <section className="overview-grid">
-          <Metric icon={BookOpen} label="Indexed documents" value={docs.length}/>
-          <Metric icon={Layers3} label="Evidence passages" value={totalChunks}/>
-          <Metric icon={Image} label="Native visual search" value={capabilities.native_visual_retrieval ? "Enabled" : "Optional"} tone="violet"/>
-          <Metric icon={Fingerprint} label="Claim verification" value={capabilities.claim_verification ? "NLI active" : "Citation checks"} tone="mint"/>
-        </section>
-
-        <section className="work-grid">
-          <div className="primary-column">
-            <section className={"upload-card " + (dragging ? "upload-dragging" : "")}
-              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files); }}>
-              <div className="upload-symbol"><UploadCloud size={21}/></div>
-              <div className="upload-copy"><b>Bring your research into Compass</b><small>PDF files · Extract text, tables, captions and figures</small></div>
-              <input ref={input} hidden type="file" accept=".pdf,application/pdf" onChange={(e) => upload(e.target.files)}/>
-              <button className="secondary-button" disabled={uploading} onClick={() => input.current?.click()}>{uploading ? <LoaderCircle className="spin" size={15}/> : <FilePlus2 size={15}/>} {uploading ? "Indexing document" : "Add documents"}</button>
-            </section>
-
-            <form className="composer" onSubmit={ask}>
-              <div className="composer-top"><div className="composer-label"><Sparkles size={15}/> ASK YOUR RESEARCH LIBRARY</div><span className="kbd-hint">ENTER TO SEARCH · SHIFT + ENTER FOR NEW LINE</span></div>
-              <textarea value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form.requestSubmit(); } }} placeholder="What are the key differences between the proposed architectures, and what evidence supports each claim?" rows={4}/>
-              <div className="composer-bottom">
-                <div className="scope-select"><BookOpen size={14}/><span>{selectedCount ? selectedCount + " selected documents" : "Entire document library"}</span><ChevronDown size={13}/></div>
-                <div className="composer-controls"><label>Evidence <select value={topK} onChange={(e) => setTopK(e.target.value)}><option value={3}>Top 3</option><option value={5}>Top 5</option><option value={8}>Top 8</option><option value={10}>Top 10</option></select></label><button className="ask-button" disabled={busy || question.trim().length < 3}>{busy ? <LoaderCircle className="spin" size={16}/> : <ArrowUp size={16}/>} {busy ? "Searching..." : "Ask Compass"}</button></div>
-              </div>
-            </form>
-
-            {error && <div className="error-banner"><CircleHelp size={17}/><span>{error}</span><button className="icon-button" onClick={() => setError("")}><X size={16}/></button></div>}
-            {busy && <div className="progress-panel"><div className="progress-spinner"><LoaderCircle className="spin" size={22}/></div><div><b>Following the evidence trail</b><small>Planning queries · Searching passages and visual evidence · Ranking results</small></div></div>}
-
-            {result && <section className="results">
-              <div className="results-heading"><div><div className="eyebrow">— ANALYSIS COMPLETE</div><h2>Research response</h2></div><button className="secondary-button" onClick={() => setResult(null)}>Clear response <X size={14}/></button></div>
-              <article className="answer-card">
-                <div className="answer-card-head"><div className="answer-mark"><Sparkles size={15}/></div><div><b>Generated synthesis</b><small>{result.generation_mode}</small></div><Status tone={verification.abstained || verification.verification_mode !== "nli_cross_encoder" ? "warning" : "success"}>{verification.abstained ? "ABSTAINED" : verification.verification_mode === "nli_cross_encoder" ? "NLI REVIEW" : verification.verification_mode === "not_applicable_no_evidence" ? "NO EVIDENCE" : "CITATIONS LINKED"}</Status></div>
-                <p className="answer-text">{result.answer}</p>
-                {verification.claims?.length > 0 && <div className="claims">
-                  <div className="claims-title"><ShieldCheck size={14}/> CLAIM-LEVEL REVIEW <span>{verification.claim_count} claims</span></div>
-                  {verification.claims.map((claim, index) => <div className="claim-row" key={index}><span className={"claim-state state-" + claim.status}>{claim.status.replaceAll("_", " ")}</span><p>{claim.claim}</p>{claim.citation_ids?.length > 0 && <small>{claim.citation_ids.length} source(s)</small>}</div>)}
-                </div>}
-              </article>
-
-              <div className="evidence-heading"><div><h3>Evidence retrieved</h3><small>Open a passage to inspect its full context and source metadata.</small></div><span>{result.evidence.length} SOURCES</span></div>
-              <div className="evidence-grid">{result.evidence.map((item) => <button className="evidence-card" key={item.chunk_id} onClick={() => setActive(item)}>
-                <div className="evidence-meta"><span className="modality-icon">{item.modality === "image" ? <FileImage size={14}/> : item.modality === "table" ? <Layers3 size={14}/> : <FileText size={14}/>}</span><b>{item.filename}</b><span className="page-pill">PAGE {item.page_number}</span></div>
-                {item.asset_url && <AssetImage className="evidence-image" src={item.asset_url} apiKey={apiKey} alt={"Visual evidence from " + item.filename + ", page " + item.page_number}/>}
-                <p>{item.text}</p><div className="evidence-bottom"><span>Score {Number(item.score).toFixed(4)}</span><span>Inspect source <ArrowRight size={13}/></span></div>
-              </button>)}</div>
-
-              <details className="trace-panel"><summary><div><Activity size={16}/><b>Retrieval & verification trace</b><small>Inspect how Compass reached this response</small></div><ChevronDown size={16}/></summary>
-                <div className="trace-grid">{Object.entries(trace).map(([key, val]) => <div key={key}><small>{pretty(key)}</small><b>{value(val)}</b></div>)}</div>
-                <div className="trace-grid verification-trace">{Object.entries(verification).filter(([key]) => key !== "claims").map(([key, val]) => <div key={key}><small>{pretty(key)}</small><b>{value(val)}</b></div>)}</div>
-              </details>
-            </section>}
-
-            {!result && !busy && <section className="suggestions"><div className="suggestions-title"><MessageSquareText size={15}/> TRY A RESEARCH QUESTION</div><div className="suggestion-grid">
-              {[
-                "Summarise the central contribution and limitations of this paper.",
-                "Compare the methods and results across the selected papers.",
-                "Find figures or tables that support the main experimental claims."
-              ].map((suggestion) => <button key={suggestion} onClick={() => setQuestion(suggestion)}>{suggestion}<ArrowRight size={14}/></button>)}
-            </div></section>}
-          </div>
-
-          <aside className="right-rail">
-            <section className="rail-card"><div className="rail-title"><Gauge size={16}/><b>System capabilities</b></div>
-              <div className="capability-row"><span>Adaptive query planning</span><Status tone="success">ACTIVE</Status></div>
-              <div className="capability-row"><span>Hybrid text retrieval</span><Status tone="success">ACTIVE</Status></div>
-              <div className="capability-row"><span>Native image-text search</span><Status tone={capabilities.native_visual_retrieval ? "success" : "neutral"}>{capabilities.native_visual_retrieval ? "ACTIVE" : "OPTIONAL"}</Status></div>
-              <div className="capability-row"><span>Cross-encoder reranking</span><Status tone={capabilities.cross_encoder_reranking ? "success" : "neutral"}>{capabilities.cross_encoder_reranking ? "ACTIVE" : "OPTIONAL"}</Status></div>
-              <div className="capability-row"><span>Semantic claim verification</span><Status tone={capabilities.claim_verification ? "success" : "neutral"}>{capabilities.claim_verification ? "ACTIVE" : "OPTIONAL"}</Status></div>
-            </section>
-            <section className="rail-card research-card"><div className="rail-title"><Network size={16}/><b>Research pipeline</b></div>
-              <div className="pipeline">
-                <div><span>01</span><p><b>Understand</b><small>Classify and rewrite the query</small></p></div>
-                <div><span>02</span><p><b>Retrieve</b><small>Search text, tables and visual vectors</small></p></div>
-                <div><span>03</span><p><b>Connect</b><small>Fuse results and rank evidence</small></p></div>
-                <div><span>04</span><p><b>Verify</b><small>Check citations and claim support</small></p></div>
-                <div><span>05</span><p><b>Respond</b><small>Answer or abstain when uncertain</small></p></div>
-              </div>
-            </section>
-            <section className="rail-note"><ShieldCheck size={17}/><div><b>Evidence over confidence</b><p>Generated text is not automatically factual. Inspect the linked passages and claim checks before relying on a conclusion.</p></div></section>
-          </aside>
-        </section>
-        <footer className="app-footer"><span>PREQRAG · MULTIMODAL DOCUMENT INTELLIGENCE</span><span>LOCAL-FIRST RESEARCH WORKSPACE</span></footer>
+        <section className="page-heading"><div><div className="overline">RESEARCH WORKSPACE <span>/</span> OVERVIEW</div><h1>Good research starts<br/>with <em>better questions.</em></h1><p>Search across your papers, connect evidence and inspect exactly where every finding came from.</p></div><div className="heading-art"><div className="art-paper paper-back"><i/><i/><i/></div><div className="art-paper paper-front"><b>FIG. 01</b><div className="art-bars"><i/><i/><i/><i/><i/></div><i/></div><span/></div></section>
+        <section className="stats-grid"><Stat icon={BookOpen} label="Indexed papers" value={docs.length.toString().padStart(2,"0")} note="In your workspace" accent="blue"/><Stat icon={Layers3} label="Evidence passages" value={totalChunks.toLocaleString()} note="Searchable text & structure" accent="violet"/><Stat icon={Image} label="Visual retrieval" value={capabilities.native_visual_retrieval?"Enabled":"Optional"} note="Image-text embedding" accent="amber"/><Stat icon={Fingerprint} label="Evidence checks" value={capabilities.claim_verification?"Semantic":"Citation"} note="Claim support review" accent="green"/></section>
+        <section className="studio-grid"><div className="studio-main">
+          <section className={"upload-zone "+(dragging?"is-dragging":"")} onDragOver={e=>{e.preventDefault();setDragging(true);}} onDragLeave={()=>setDragging(false)} onDrop={e=>{e.preventDefault();setDragging(false);upload(e.dataTransfer.files);}}><input ref={input} hidden type="file" accept=".pdf,application/pdf" onChange={e=>upload(e.target.files)}/><div className="upload-icon"><UploadCloud size={21}/></div><div className="upload-text"><b>Add papers to your workspace</b><span>PDF documents · Text, tables, captions and figures are extracted</span></div><button className="primary-button" disabled={uploading} onClick={()=>input.current?.click()}>{uploading?<LoaderCircle className="spin" size={16}/>:<Plus size={16}/>} {uploading?"Indexing…":"Upload PDF"}</button></section>
+          <form className="query-panel" onSubmit={ask}><div className="panel-heading"><div><span className="panel-kicker">01 / ASK</span><h2>Research query</h2><p>Ask a question that spans one paper or your entire collection.</p></div><div className="query-mark"><Sparkles size={19}/></div></div><textarea value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();e.currentTarget.form.requestSubmit();}}} placeholder="e.g. How do the proposed methods differ, and which experiments provide the strongest evidence?" rows={4}/><div className="query-footer"><div className="query-scope"><BookOpen size={15}/><span>{selectedCount?selectedCount+" papers selected":"Searching all indexed papers"}</span><ChevronDown size={14}/></div><div className="query-actions"><label>Evidence depth <select value={topK} onChange={e=>setTopK(e.target.value)}><option value={3}>3 passages</option><option value={5}>5 passages</option><option value={8}>8 passages</option><option value={10}>10 passages</option></select></label><button className="run-button" disabled={busy||question.trim().length<3}>{busy?<LoaderCircle className="spin" size={16}/>:<ArrowUpRight size={17}/>} {busy?"Searching…":"Run research query"}</button></div></div></form>
+          {error&&<div className="error-banner"><CircleAlert size={17}/><span>{error}</span><button className="icon-button" onClick={()=>setError("")}><X size={16}/></button></div>}
+          {busy&&<div className="progress-panel"><LoaderCircle className="spin" size={22}/><div><b>Building your evidence trail</b><small>Planning query · Retrieving passages and figures · Ranking evidence</small></div></div>}
+          {result&&<section className="results"><div className="results-heading"><div><span className="panel-kicker">02 / OUTPUT</span><h2>Research findings</h2></div><button className="text-button" onClick={()=>setResult(null)}>Clear results <X size={14}/></button></div><article className="answer-card"><div className="answer-card-head"><span className="answer-mark"><Sparkles size={16}/></span><div><b>Evidence-led synthesis</b><small>{result.generation_mode}</small></div><Status tone={verification.abstained||verification.verification_mode!=="nli_cross_encoder"?"warning":"success"}>{verification.abstained?"ABSTAINED":verification.verification_mode==="nli_cross_encoder"?"NLI REVIEW":verification.verification_mode==="not_applicable_no_evidence"?"NO EVIDENCE":"CITATIONS LINKED"}</Status></div><p className="answer-text">{result.answer}</p>{verification.claims?.length>0&&<div className="claims"><div className="claims-title"><ShieldCheck size={15}/> CLAIM-LEVEL REVIEW <span>{verification.claim_count} claims</span></div>{verification.claims.map((claim,i)=><div className="claim-row" key={i}><span className={"claim-state state-"+claim.status}>{claim.status.replaceAll("_"," ")}</span><p>{claim.claim}</p>{claim.citation_ids?.length>0&&<small>{claim.citation_ids.length} source(s)</small>}</div>)}</div>}</article>
+            <div className="evidence-heading"><div><h3>Retrieved evidence</h3><small>Select a passage to inspect its source and extraction metadata.</small></div><span>{result.evidence.length} PASSAGES</span></div><div className="evidence-grid">{result.evidence.map(item=><button className="evidence-card" key={item.chunk_id} onClick={()=>setActive(item)}><div className="evidence-meta"><span className="modality-icon">{item.modality==="image"?<FileImage size={14}/>:item.modality==="table"?<Layers3 size={14}/>:<FileText size={14}/>}</span><b>{item.filename}</b><span className="page-pill">P. {item.page_number}</span></div>{item.asset_url&&<AssetImage className="evidence-image" src={item.asset_url} apiKey={apiKey} alt={"Visual evidence from "+item.filename}/>}<p>{item.text}</p><div className="evidence-bottom"><span>Relevance {Number(item.score).toFixed(4)}</span><span>Inspect <ArrowUpRight size={13}/></span></div></button>)}</div>
+            <details className="trace-panel"><summary><div><Activity size={17}/><b>Retrieval & verification trace</b><small>Method details and intermediate signals</small></div><ChevronDown size={16}/></summary><div className="trace-grid">{Object.entries(trace).map(([k,v])=><div key={k}><small>{pretty(k)}</small><b>{value(v)}</b></div>)}</div><div className="trace-grid verification-trace">{Object.entries(verification).filter(([k])=>k!=="claims").map(([k,v])=><div key={k}><small>{pretty(k)}</small><b>{value(v)}</b></div>)}</div></details>
+          </section>}
+          {!result&&!busy&&<section className="question-examples"><div className="examples-heading"><div><span className="panel-kicker">IDEAS TO GET STARTED</span><h3>Explore your research</h3></div><MessageSquare size={18}/></div>{suggestions.map((s,i)=><button className="example-row" key={s} onClick={()=>setQuestion(s)}><span>0{i+1}</span><b>{s}</b><ArrowUpRight size={15}/></button>)}</section>}
+        </div>
+        <aside className="studio-rail"><section className="rail-card"><div className="rail-head"><div><span className="panel-kicker">COLLECTION</span><h3>Library overview</h3></div><BookOpen size={19}/></div><div className="library-count"><strong>{docs.length.toString().padStart(2,"0")}</strong><span>documents indexed</span></div><div className="library-progress"><span style={{width:docs.length?"100%":"0%"}}/></div><div className="library-summary-foot"><span>{totalChunks.toLocaleString()} passages</span><span>Local collection</span></div><div className="mini-doc-list">{docs.slice(0,4).map(d=><div key={d.document_id}><FileText size={14}/><span>{d.filename}</span><small>{d.page_count}p</small></div>)}{!docs.length&&<p>Your uploaded papers will appear here.</p>}</div><button className="outline-button" onClick={()=>document.getElementById("documents")?.scrollIntoView({behavior:"smooth"})}>View collection <ArrowUpRight size={14}/></button></section>
+          <section className="rail-card"><div className="rail-head"><div><span className="panel-kicker">HOW IT WORKS</span><h3>PreQRAG pipeline</h3></div><Activity size={19}/></div><div className="method-steps">{[["01","Understand","Classify and refine the question"],["02","Retrieve","Search passages and visual evidence"],["03","Connect","Fuse and rank relevant sources"],["04","Verify","Check citation and claim support"]].map(([n,t,d])=><div key={n}><span>{n}</span><p><b>{t}</b><small>{d}</small></p></div>)}</div></section>
+          <section className="rail-card"><div className="rail-head"><div><span className="panel-kicker">RUNTIME</span><h3>Active capabilities</h3></div><Gauge size={19}/></div>{[["Adaptive planning",true],["Hybrid text search",true],["Visual retrieval",capabilities.native_visual_retrieval],["Reranking",capabilities.cross_encoder_reranking],["Claim verification",capabilities.claim_verification]].map(([name,on])=><div className="capability-row" key={name}><span>{name}</span><Status tone={on?"success":"neutral"}>{on?"ACTIVE":"OPTIONAL"}</Status></div>)}</section>
+          <div className="evidence-note"><ShieldCheck size={18}/><div><b>Evidence before assertion</b><p>Inspect linked passages. When support is insufficient, the system can abstain.</p></div></div>
+        </aside></section>
+        <section className="document-table" id="documents"><div className="table-heading"><div><span className="panel-kicker">YOUR SOURCES</span><h2>Document collection</h2><p>Manage indexed papers and choose which sources a query can use.</p></div><div className="table-tools"><label className="search-field"><Search size={15}/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a document"/></label><button className="small-upload" onClick={()=>input.current?.click()}><Plus size={15}/> Add paper</button></div></div>{!docs.length?<div className="table-empty"><FolderOpen size={22}/><div><b>No papers indexed yet</b><span>Upload a PDF to create your searchable research collection.</span></div></div>:<div className="document-rows">{docs.filter(d=>d.filename.toLowerCase().includes(filter.toLowerCase())).map(d=><div className="document-row" key={d.document_id}><label className="document-name"><input type="checkbox" checked={selected.includes(d.document_id)} onChange={()=>toggle(d.document_id)}/><span className="document-pdf"><FileText size={17}/></span><span><b>{d.filename}</b><small>PDF document · Indexed</small></span></label><span className="doc-stat">{d.page_count} pages</span><span className="doc-stat">{d.chunk_count} passages</span><Status tone="success">INDEXED</Status><button className="icon-button row-delete" title="Delete document" onClick={()=>remove(d.document_id)}><Trash2 size={15}/></button></div>)}{!docs.some(d=>d.filename.toLowerCase().includes(filter.toLowerCase()))&&<div className="table-empty compact">No documents match that search.</div>}</div>}</section>
+        <footer className="app-footer"><span>PREQRAG · MULTIMODAL DOCUMENT INTELLIGENCE</span><span>BUILT FOR TRACEABLE RESEARCH</span></footer>
       </div>
     </main>
-
-    {active && <div className="modal-backdrop" onClick={() => setActive(null)}><section className="source-modal" onClick={(e) => e.stopPropagation()}>
-      <button className="modal-close icon-button" onClick={() => setActive(null)}><X size={18}/></button>
-      <div className="eyebrow">— SOURCE EVIDENCE</div><h2>{active.filename}</h2><div className="source-meta"><span>PAGE {active.page_number}</span><span>{active.modality}</span><span>Chunk {active.chunk_id.slice(0, 8)}</span></div>
-      {active.asset_url && <AssetImage className="modal-image" src={active.asset_url} apiKey={apiKey} alt="Extracted document figure"/>}
-      <p>{active.text}</p>
-      <details><summary>Extraction metadata</summary><pre>{JSON.stringify(active.metadata, null, 2)}</pre></details>
-    </section></div>}
+    {active&&<div className="modal-backdrop" onClick={()=>setActive(null)}><section className="source-modal" onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" onClick={()=>setActive(null)}><X size={18}/></button><span className="panel-kicker">SOURCE EVIDENCE</span><h2>{active.filename}</h2><div className="source-meta"><span>PAGE {active.page_number}</span><span>{active.modality}</span><span>Chunk {active.chunk_id.slice(0,8)}</span></div>{active.asset_url&&<AssetImage className="modal-image" src={active.asset_url} apiKey={apiKey} alt="Extracted document figure"/>}<p>{active.text}</p><details><summary>Extraction metadata</summary><pre>{JSON.stringify(active.metadata,null,2)}</pre></details></section></div>}
   </div>;
 }
