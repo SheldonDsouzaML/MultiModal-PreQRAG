@@ -140,7 +140,8 @@ def extract_multimodal_pdf(
                         node["text"], page_index, "caption",
                         {key: value for key, value in node.items() if key != "text"}
                     ))
-            for image_index, image_info in enumerate(page.get_images(full=True), start=1):
+            image_infos = page.get_images(full=True)
+            for image_index, image_info in enumerate(image_infos, start=1):
                 extracted = document.extract_image(image_info[0])
                 image_bytes = extracted["image"]
                 extension = extracted.get("ext", "png")
@@ -188,7 +189,7 @@ def extract_multimodal_pdf(
             # vector drawing content and no raster figure was found.
             if (
                 page_index in visual_candidate_pages
-                and not page.get_images(full=True)
+                and not image_infos
                 and len(page.get_drawings()) >= 8
             ):
                 rendered = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
