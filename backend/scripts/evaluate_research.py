@@ -84,7 +84,9 @@ def main():
             )
             text_lists.append([x["chunk_id"] for x in found])
         text_scores = reciprocal_rank_fusion(text_lists)
-        candidate_ids = sorted(text_scores, key=text_scores.get, reverse=True)[:max(100, args.top_k)]
+        candidate_ids = sorted(
+            text_scores, key=text_scores.get, reverse=True
+        )[:max(100, args.top_k)]
         by_id = {item["chunk_id"]: item for item in chunks}
         text_candidates = [by_id[item_id] for item_id in candidate_ids]
         text_candidates = (
@@ -112,8 +114,12 @@ def main():
                 scored.sort(key=lambda pair: pair[1], reverse=True)
                 visual_lists.append([chunk_id for chunk_id, _ in scored])
             combined = reciprocal_rank_fusion(text_lists + visual_lists)
-            candidate_ids = sorted(combined, key=combined.get, reverse=True)[:max(100, args.top_k)]
-            multimodal_candidates = [by_id[item_id] for item_id in candidate_ids if item_id in by_id]
+            candidate_ids = sorted(
+                combined, key=combined.get, reverse=True
+            )[:max(100, args.top_k)]
+            multimodal_candidates = [
+                by_id[item_id] for item_id in candidate_ids if item_id in by_id
+            ]
             multimodal_candidates = (
                 reranker.rerank(question, multimodal_candidates, args.top_k)
                 if reranker else multimodal_candidates[:args.top_k]
