@@ -225,38 +225,38 @@ def extract_multimodal_pdf(
                     structure = structures_by_page.get(page_index, [])
                     found_tables = page.find_tables() if len(page.edges) >= 4 else []
                     for table_index, table_finder in enumerate(found_tables, start=1):
-                    table = table_finder.extract()
-                    table_text = _table_to_text(table)
-                    if table_text:
-                        table_bbox = list(table_finder.bbox)
-                        nearest_caption = None
-                        if table_bbox:
-                            candidates = [
-                                node for node in structure
-                                if node["element_type"] == "caption"
-                            ]
-                            if candidates:
-                                nearest_caption = min(
-                                    candidates,
-                                    key=lambda node: abs(
-                                        (node["bbox"][1] + node["bbox"][3]) / 2
-                                        - (table_bbox[1] + table_bbox[3]) / 2
+                        table = table_finder.extract()
+                        table_text = _table_to_text(table)
+                        if table_text:
+                            table_bbox = list(table_finder.bbox)
+                            nearest_caption = None
+                            if table_bbox:
+                                candidates = [
+                                    node for node in structure
+                                    if node["element_type"] == "caption"
+                                ]
+                                if candidates:
+                                    nearest_caption = min(
+                                        candidates,
+                                        key=lambda node: abs(
+                                            (node["bbox"][1] + node["bbox"][3]) / 2
+                                            - (table_bbox[1] + table_bbox[3]) / 2
+                                        ),
+                                    )
+                            elements.append(EvidenceElement(
+                                f"Table {table_index} on page {page_index}:\\n{table_text}",
+                                page_index, "table",
+                                {
+                                    "table_index": table_index,
+                                    "rows": len(table),
+                                    "bbox": table_bbox,
+                                    "element_id": f"p{page_index}-table{table_index}",
+                                    "related_caption_ids": (
+                                        [nearest_caption["element_id"]]
+                                        if nearest_caption else []
                                     ),
-                                )
-                        elements.append(EvidenceElement(
-                            f"Table {table_index} on page {page_index}:\n{table_text}",
-                            page_index, "table",
-                            {
-                                "table_index": table_index,
-                                "rows": len(table),
-                                "bbox": table_bbox,
-                                "element_id": f"p{page_index}-table{table_index}",
-                                "related_caption_ids": (
-                                    [nearest_caption["element_id"]]
-                                    if nearest_caption else []
-                                ),
-                            },
-                        ))
+                                },
+                            ))
                     if progress_callback:
                         progress_callback(
                             "tables", page_index, document.page_count,
