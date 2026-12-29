@@ -63,7 +63,7 @@ def test_query_service_returns_inspectable_adaptive_plan(tmp_path):
     trace = response["retrieval_trace"]
     assert trace["query_scope"] == "multi_document"
     assert trace["query_complexity"] == "multi_hop"
-    assert trace["retrieval_strategy"] == "deterministic_fallback"
+    assert trace["retrieval_strategy"] == "rule_based_classification"
     assert trace["retrieval_calls"] >= 2
     assert response["evidence"]
     assert trace["fusion"] == "reciprocal_rank_fusion"
