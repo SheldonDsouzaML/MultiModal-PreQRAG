@@ -1,6 +1,7 @@
 """Application services for ingestion, adaptive retrieval and evidence verification."""
 import uuid
 from pathlib import Path
+from collections.abc import Callable
 
 import numpy as np
 
@@ -51,10 +52,22 @@ class DocumentService:
             else None
         )
 
-    def ingest_pdf(self, filename: str, data: bytes | Path) -> dict:
+    def ingest_pdf(
+        self, filename: str, data: bytes | Path,
+        progress_callback: Callable[[str, float, int, int, str], None] | None = None,
+    ) -> dict:
+        def report(stage: str, progress: float, total: int, completed: int, message: str):
+            if progress_callback:
+                progress_callback(stage, progress, total, completed, message)
+
+        report('extracting', 0.02, 0, 0, 'Opening PDF and extracting page content.')
         page_count, elements = extract_multimodal_pdf(
-            data, self.settings.asset_dir, self.settings.max_pdf_pages, self.vision
+            data, self.settings.asset_dir, self.settings.max_pdf_pages, self.vision,
+            progress_callback=lambda stage, current, total, message: report(
+                stage, 0.05 + 0.55 * current / max(total, 1), total, current, message
+            ),
         )
+        report('chunking', 0.62, page_count, page_count, 'Building searchable evidence passages.')
         page_metadata = {
             element.page_number: element.metadata
             for element in elements if element.modality == "text"
@@ -82,14 +95,20 @@ class DocumentService:
         if not prepared:
             raise ValueError("No searchable evidence was extracted from the PDF.")
 
-        batch_size = max(1, self.settings.embedding_batch_size)
+        batch_size = max(1, min(self.settings.embedding_batch_size, 32))
         vectors = []
-        for start in range(0, len(prepared), batch_size):
+        total_batches = (len(prepared) + batch_size - 1) // batch_size
+        report('embedding', 0.65, page_count, page_count,
+               f'Generating embeddings for {len(prepared)} evidence passages.')
+        for batch_number, start in enumerate(range(0, len(prepared), batch_size), start=1):
             texts = [item["text"] for item in prepared[start:start + batch_size]]
             batch = self.embedder.embed(texts)
             if len(batch) != len(texts):
                 raise RuntimeError("Embedding provider returned an unexpected number of vectors.")
             vectors.extend(batch)
+            report('embedding', 0.65 + 0.25 * batch_number / max(total_batches, 1),
+                   page_count, page_count,
+                   f'Embedded batch {batch_number} of {total_batches}.')
 
         visual_vectors: dict[int, list[float]] = {}
         if self.visual_embedder is not None:
@@ -116,7 +135,9 @@ class DocumentService:
             "modality": item["modality"], "metadata": item["metadata"],
             "asset_path": item["asset_path"],
         } for index, (item, vector) in enumerate(zip(prepared, vectors, strict=True))]
+        report('saving', 0.94, page_count, page_count, 'Saving indexed passages to the library.')
         self.store.add_document(document_id, Path(filename).name, page_count, stored)
+        report('completed', 1.0, page_count, page_count, 'Document indexing completed.')
         modalities = ("text", "table", "image", "caption")
         return {
             "document_id": document_id, "filename": Path(filename).name,
