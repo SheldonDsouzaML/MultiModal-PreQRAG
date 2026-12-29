@@ -86,7 +86,7 @@ def create_app(
     async def optional_api_key_auth(request: Request, call_next):
         # Health remains open for container orchestration. Set API_KEY before
         # exposing the service outside a trusted local machine.
-        if settings.api_key and request.url.path != "/api/v1/health":
+        if settings.api_key and request.method != "OPTIONS" and request.url.path != "/api/v1/health":
             supplied = request.headers.get("authorization", "")
             if not hmac.compare_digest(supplied, f"Bearer {settings.api_key}"):
                 return JSONResponse(
