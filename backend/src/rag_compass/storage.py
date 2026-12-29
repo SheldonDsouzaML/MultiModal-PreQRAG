@@ -104,6 +104,55 @@ class SQLiteStore:
                 ) for item in chunks],
             )
 
+
+    def create_ingestion_job(self, job_id: str, filename: str, source_path: str) -> None:
+        with self._connection() as db:
+            db.execute(
+                """INSERT INTO ingestion_jobs(job_id,filename,source_path,status,stage,message)
+                   VALUES (?,?,?,'queued','queued','Waiting for an available worker.')""",
+                (job_id, filename, source_path),
+            )
+
+    def update_ingestion_job(self, job_id: str, **fields: Any) -> None:
+        allowed = {
+            "status", "stage", "progress", "pages_total", "pages_completed",
+            "message", "error", "result_json",
+        }
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        if not updates:
+            return
+        if "result" in fields:
+            updates["result_json"] = json.dumps(fields["result"])
+        assignments = ", ".join(f"{key}=?" for key in updates)
+        values = list(updates.values())
+        with self._connection() as db:
+            db.execute(
+                f"UPDATE ingestion_jobs SET {assignments}, updated_at=CURRENT_TIMESTAMP "
+                "WHERE job_id=?",
+                (*values, job_id),
+            )
+
+    def get_ingestion_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._connection() as db:
+            row = db.execute(
+                "SELECT * FROM ingestion_jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        raw = item.pop("result_json")
+        item["result"] = json.loads(raw) if raw else None
+        return item
+
+    def list_ingestion_jobs(self, active_only: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT job_id FROM ingestion_jobs"
+        if active_only:
+            query += " WHERE status IN ('queued','running')"
+        query += " ORDER BY created_at DESC"
+        with self._connection() as db:
+            ids = [row["job_id"] for row in db.execute(query).fetchall()]
+        return [self.get_ingestion_job(job_id) for job_id in ids]
+
     def list_documents(self) -> list[dict[str, Any]]:
         with self._connection() as db:
             rows = db.execute("""
