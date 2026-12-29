@@ -1,4 +1,4 @@
-"""Claim-level citation checks, optional NLI verification, contradiction flags and abstention."""
+"""Claim-level citation checks, NLI verification, conflict detection and abstention."""
 import re
 from typing import Protocol
 
@@ -13,6 +13,7 @@ class EntailmentScorer(Protocol):
 
 class CrossEncoderNLIScorer:
     """Lazy NLI cross-encoder; label mapping is read from the loaded model config."""
+
     def __init__(self, model_name: str = "cross-encoder/nli-deberta-v3-base"):
         self.model_name = model_name
         self._model = None
@@ -32,7 +33,10 @@ class CrossEncoderNLIScorer:
         model = self._load()
         values = model.predict([[premise, hypothesis]], apply_softmax=True)[0]
         labels = model.model.config.id2label
-        scores = {str(labels[index]).lower(): float(value) for index, value in enumerate(values)}
+        scores = {
+            str(labels[index]).lower(): float(value)
+            for index, value in enumerate(values)
+        }
         return {
             "entailment": next((v for k, v in scores.items() if "entail" in k), 0.0),
             "contradiction": next((v for k, v in scores.items() if "contrad" in k), 0.0),
@@ -55,34 +59,70 @@ class ClaimVerifier:
         for sentence in split_claims(answer):
             cited_ids = _CITATION.findall(sentence)
             cited = [by_id[value] for value in cited_ids if value in by_id]
-            if not cited:
-                claims.append({
-                    "claim": sentence, "status": "uncited",
-                    "citation_ids": cited_ids, "entailment": None, "contradiction": None,
-                })
-                continue
             if self.scorer is None:
+                status = "citation_linked_unverified" if cited else "uncited"
                 claims.append({
-                    "claim": sentence, "status": "citation_linked_unverified",
+                    "claim": sentence, "status": status,
                     "citation_ids": cited_ids, "entailment": None, "contradiction": None,
+                    "conflicting_chunk_ids": [],
                 })
                 continue
-            scores = [self.scorer.score(item["text"], sentence) for item in cited]
-            best_entailment = max(score["entailment"] for score in scores)
-            strongest_contradiction = max(score["contradiction"] for score in scores)
-            status = (
-                "contradicted" if strongest_contradiction >= self.threshold
-                else "supported" if best_entailment >= self.threshold
-                else "unsupported"
+
+            # Score all retrieved passages, not only cited ones, so contradictory
+            # evidence elsewhere in the result set is surfaced to the reviewer.
+            all_scores = [
+                (item, self.scorer.score(item["text"], sentence))
+                for item in evidence
+            ]
+            cited_set = set(cited_ids)
+            cited_scores = [
+                score for item, score in all_scores
+                if item["chunk_id"] in cited_set
+            ]
+            other_scores = [
+                (item, score) for item, score in all_scores
+                if item["chunk_id"] not in cited_set
+            ]
+            best_entailment = max(
+                (score["entailment"] for score in cited_scores), default=0.0
             )
+            cited_contradiction = max(
+                (score["contradiction"] for score in cited_scores), default=0.0
+            )
+            conflicting_ids = [
+                item["chunk_id"] for item, score in other_scores
+                if score["contradiction"] >= self.threshold
+            ]
+            strongest_contradiction = max(
+                [cited_contradiction] + [
+                    score["contradiction"] for _, score in other_scores
+                ],
+                default=0.0,
+            )
+            if cited_contradiction >= self.threshold:
+                status = "contradicted"
+            elif conflicting_ids:
+                status = "conflicting_evidence"
+            elif not cited:
+                status = "uncited"
+            elif best_entailment >= self.threshold:
+                status = "supported"
+            else:
+                status = "unsupported"
             claims.append({
-                "claim": sentence, "status": status, "citation_ids": cited_ids,
+                "claim": sentence,
+                "status": status,
+                "citation_ids": cited_ids,
                 "entailment": round(best_entailment, 4),
                 "contradiction": round(strongest_contradiction, 4),
+                "conflicting_chunk_ids": conflicting_ids,
             })
+
+        unsupported_statuses = {
+            "uncited", "unsupported", "contradicted", "conflicting_evidence"
+        }
         unsupported = sum(
-            item["status"] in {"uncited", "unsupported", "contradicted"}
-            for item in claims
+            item["status"] in unsupported_statuses for item in claims
         )
         abstain = bool(claims) and unsupported == len(claims)
         return {
@@ -93,6 +133,10 @@ class ClaimVerifier:
                 item["status"] == "citation_linked_unverified" for item in claims
             ),
             "unsupported_claims": unsupported,
+            "contradicted_claims": sum(
+                item["status"] in {"contradicted", "conflicting_evidence"}
+                for item in claims
+            ),
             "abstained": abstain,
             "verification_mode": "nli_cross_encoder" if self.scorer else "citation_integrity_only",
         }
