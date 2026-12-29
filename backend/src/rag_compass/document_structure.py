@@ -1,0 +1,52 @@
+"""Page-level document structure extraction and evidence relationship linking."""
+import re
+
+
+_CAPTION = re.compile(r"^\s*(fig(?:ure)?\.?|table)\s*\d+[.:]?\s+", re.IGNORECASE)
+_HEADING = re.compile(r"^\s*(\d+(?:\.\d+)*\.?\s+)?[A-Z][A-Za-z0-9 ,:()/-]{2,90}$")
+
+
+def classify_block(text: str) -> str:
+    value = " ".join(text.split())
+    if not value:
+        return "empty"
+    if _CAPTION.match(value):
+        return "caption"
+    if _HEADING.match(value) and len(value.split()) <= 14:
+        return "heading"
+    if len(value.split()) < 12:
+        return "short_text"
+    return "paragraph"
+
+
+def build_page_structure(blocks: list[dict], page_number: int) -> list[dict]:
+    """Annotate ordered PDF text blocks and link captions to nearby figures/tables."""
+    output = []
+    previous_heading = None
+    captions = []
+    for order, block in enumerate(sorted(blocks, key=lambda item: (item["bbox"][1], item["bbox"][0]))):
+        text = " ".join(block.get("text", "").split())
+        kind = classify_block(text)
+        if kind == "heading":
+            previous_heading = text
+        item = {
+            "page_number": page_number,
+            "reading_order": order,
+            "element_type": kind,
+            "bbox": [round(float(value), 2) for value in block["bbox"]],
+            "section_heading": previous_heading,
+            "text": text,
+            "related_element_ids": [],
+        }
+        if kind == "caption":
+            captions.append(item)
+        output.append(item)
+    # Stable local relationship identifiers; later ingestion links figure assets.
+    for index, item in enumerate(output):
+        item["element_id"] = f"p{page_number}-e{index}"
+    for caption in captions:
+        caption["related_element_ids"] = [
+            item["element_id"] for item in output
+            if item is not caption and item["element_type"] in {"paragraph", "short_text"}
+        ][:2]
+    return output
