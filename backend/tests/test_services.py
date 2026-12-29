@@ -79,7 +79,7 @@ def test_document_service_persists_native_visual_vectors(tmp_path, monkeypatch, 
     image_path.write_bytes(b"fake image bytes")
     monkeypatch.setattr(
         "rag_compass.services.extract_multimodal_pdf",
-        lambda data, asset_dir, max_pages, vision: (1, [
+        lambda data, asset_dir, max_pages, vision, progress_callback=None: (1, [
             EvidenceElement("Page text describes an experiment.", 1, "text", {}),
             EvidenceElement(
                 "Figure 1. Experiment results.", 1, "image",
