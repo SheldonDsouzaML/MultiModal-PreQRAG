@@ -10,7 +10,10 @@ def test_classifies_heading_caption_and_paragraph():
 def test_page_structure_preserves_reading_order_and_heading_context():
     nodes = build_page_structure([
         {"text": "3. EXPERIMENTS", "bbox": (10, 10, 200, 30)},
-        {"text": "We evaluate the model on three datasets with consistent settings.", "bbox": (10, 40, 500, 90)},
+        {
+            "text": "We evaluate the model on three datasets with consistent settings.",
+            "bbox": (10, 40, 500, 90),
+        },
         {"text": "Figure 3: Retrieval performance across methods", "bbox": (10, 110, 400, 130)},
     ], 2)
     assert [node["reading_order"] for node in nodes] == [0, 1, 2]
