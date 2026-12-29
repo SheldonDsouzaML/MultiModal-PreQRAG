@@ -7,7 +7,7 @@ from rag_compass.storage import SQLiteStore
 def test_document_service_indexes_page_aware_chunks(tmp_path, monkeypatch, test_settings):
     monkeypatch.setattr(
         "rag_compass.services.extract_multimodal_pdf",
-        lambda data, asset_dir, max_pages, vision: (2, [
+        lambda data, asset_dir, max_pages, vision, progress_callback=None: (2, [
             EvidenceElement(
                 "The first page describes gradient descent and optimization.", 1, "text",
                 {"structure": [
