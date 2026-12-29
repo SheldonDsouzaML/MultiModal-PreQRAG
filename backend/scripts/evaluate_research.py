@@ -16,6 +16,7 @@ from rag_compass.embeddings import FastEmbedder
 from rag_compass.evaluation import mean_metrics, retrieval_metrics
 from rag_compass.query_planning import AdaptiveQueryPlanner
 from rag_compass.retrieval import HybridRetriever, reciprocal_rank_fusion
+from rag_compass.reranking import CrossEncoderReranker
 from rag_compass.storage import SQLiteStore
 from rag_compass.visual_embeddings import OpenCLIPEmbedder
 
@@ -41,6 +42,7 @@ def main():
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--embedding-model", default="BAAI/bge-small-en-v1.5")
     parser.add_argument("--visual", action="store_true")
+    parser.add_argument("--reranker-model", default="")
     args = parser.parse_args()
     if args.top_k < 1:
         parser.error("--top-k must be >= 1")
@@ -49,6 +51,7 @@ def main():
     retriever = HybridRetriever(FastEmbedder(args.embedding_model))
     planner = AdaptiveQueryPlanner()
     visual = OpenCLIPEmbedder() if args.visual else None
+    reranker = CrossEncoderReranker(args.reranker_model) if args.reranker_model else None
     rows = read_dataset(args.dataset)
     arms = {"conventional_rag": [], "preqrag_text": [], "preqrag_multimodal": []}
     timings = {name: [] for name in arms}
@@ -59,7 +62,13 @@ def main():
         gold = record["relevant_chunk_ids"]
         question = record["question"]
         started = perf_counter()
-        baseline, _ = retriever.search(question, chunks, args.top_k, max(100, args.top_k))
+        baseline, _ = retriever.search(
+            question, chunks, max(100, args.top_k), max(100, args.top_k)
+        )
+        if reranker:
+            baseline = reranker.rerank(question, baseline, args.top_k)
+        else:
+            baseline = baseline[:args.top_k]
         timings["conventional_rag"].append(perf_counter() - started)
         arms["conventional_rag"].append(
             retrieval_metrics([x["chunk_id"] for x in baseline], gold, args.top_k)
@@ -75,7 +84,14 @@ def main():
             )
             text_lists.append([x["chunk_id"] for x in found])
         text_scores = reciprocal_rank_fusion(text_lists)
-        text_ids = sorted(text_scores, key=text_scores.get, reverse=True)[:args.top_k]
+        candidate_ids = sorted(text_scores, key=text_scores.get, reverse=True)[:max(100, args.top_k)]
+        by_id = {item["chunk_id"]: item for item in chunks}
+        text_candidates = [by_id[item_id] for item_id in candidate_ids]
+        text_candidates = (
+            reranker.rerank(question, text_candidates, args.top_k)
+            if reranker else text_candidates[:args.top_k]
+        )
+        text_ids = [item["chunk_id"] for item in text_candidates]
         timings["preqrag_text"].append(perf_counter() - started)
         arms["preqrag_text"].append(retrieval_metrics(text_ids, gold, args.top_k))
 
@@ -96,7 +112,13 @@ def main():
                 scored.sort(key=lambda pair: pair[1], reverse=True)
                 visual_lists.append([chunk_id for chunk_id, _ in scored])
             combined = reciprocal_rank_fusion(text_lists + visual_lists)
-            multimodal_ids = sorted(combined, key=combined.get, reverse=True)[:args.top_k]
+            candidate_ids = sorted(combined, key=combined.get, reverse=True)[:max(100, args.top_k)]
+            multimodal_candidates = [by_id[item_id] for item_id in candidate_ids if item_id in by_id]
+            multimodal_candidates = (
+                reranker.rerank(question, multimodal_candidates, args.top_k)
+                if reranker else multimodal_candidates[:args.top_k]
+            )
+            multimodal_ids = [item["chunk_id"] for item in multimodal_candidates]
         timings["preqrag_multimodal"].append(perf_counter() - started)
         arms["preqrag_multimodal"].append(
             retrieval_metrics(multimodal_ids, gold, args.top_k)
@@ -113,6 +135,7 @@ def main():
         "dataset": str(args.dataset), "database": str(args.database),
         "top_k": args.top_k, "queries_evaluated": len(rows),
         "visual_evaluation_enabled": bool(visual),
+        "reranker_model": args.reranker_model or None,
         "macro_metrics": {
             name: mean_metrics(values) for name, values in arms.items()
         },
