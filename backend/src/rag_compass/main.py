@@ -159,6 +159,34 @@ def create_app(
         }
 
     ingestion_semaphore = asyncio.Semaphore(1)
+    app.state.ingestion_tasks = set()
+
+    def schedule_ingestion_job(job_id: str, filename: str, source_path: str):
+        task = asyncio.create_task(run_ingestion_job(job_id, filename, source_path))
+        app.state.ingestion_tasks.add(task)
+        task.add_done_callback(app.state.ingestion_tasks.discard)
+
+    @app.on_event("startup")
+    async def recover_ingestion_jobs():
+        # Any "running" job found at startup belonged to a previous process:
+        # its in-memory task cannot still be alive. Requeue it if the staged
+        # PDF is present; otherwise fail it explicitly instead of blocking UI.
+        for job in store.list_ingestion_jobs(active_only=True):
+            path = Path(job["source_path"])
+            if job["status"] == "running":
+                if path.is_file():
+                    store.update_ingestion_job(
+                        job["job_id"], status="queued", stage="queued",
+                        message="Recovered after application restart; waiting for worker.",
+                    )
+                else:
+                    store.update_ingestion_job(
+                        job["job_id"], status="failed", stage="failed",
+                        message="Interrupted upload could not be recovered because its staged PDF is missing.",
+                        error="Staged PDF file is missing after application restart.",
+                    )
+            if path.is_file() and job["status"] in {"queued", "running"}:
+                schedule_ingestion_job(job["job_id"], job["filename"], str(path))
 
     async def run_ingestion_job(job_id: str, filename: str, source_path: str):
         async with ingestion_semaphore:
