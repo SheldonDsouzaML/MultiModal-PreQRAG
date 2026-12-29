@@ -64,7 +64,11 @@ class DocumentService:
         page_count, elements = extract_multimodal_pdf(
             data, self.settings.asset_dir, self.settings.max_pdf_pages, self.vision,
             progress_callback=lambda stage, current, total, message: report(
-                stage, 0.05 + 0.55 * current / max(total, 1), total, current, message
+                stage,
+                (0.05 + 0.30 * current / max(total, 1))
+                if stage == 'extracting'
+                else (0.35 + 0.25 * current / max(total, 1)),
+                total, current, message,
             ),
         )
         report('chunking', 0.62, page_count, page_count, 'Building searchable evidence passages.')
