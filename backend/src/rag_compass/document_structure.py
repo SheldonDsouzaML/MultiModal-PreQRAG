@@ -20,7 +20,7 @@ def classify_block(text: str) -> str:
 
 
 def build_page_structure(blocks: list[dict], page_number: int) -> list[dict]:
-    """Annotate ordered PDF text blocks and link captions to nearby figures/tables."""
+    """Annotate ordered PDF blocks and connect captions to nearby prose."""
     output = []
     previous_heading = None
     captions = []
@@ -38,16 +38,24 @@ def build_page_structure(blocks: list[dict], page_number: int) -> list[dict]:
             "section_heading": previous_heading,
             "text": text,
             "related_element_ids": [],
+            "element_id": f"p{page_number}-e{order}",
         }
         if kind == "caption":
             captions.append(item)
         output.append(item)
-    # Stable local relationship identifiers; later ingestion links figure assets.
-    for index, item in enumerate(output):
-        item["element_id"] = f"p{page_number}-e{index}"
+
+    prose = [
+        item for item in output
+        if item["element_type"] in {"paragraph", "short_text"}
+    ]
     for caption in captions:
-        caption["related_element_ids"] = [
-            item["element_id"] for item in output
-            if item is not caption and item["element_type"] in {"paragraph", "short_text"}
-        ][:2]
+        if prose:
+            caption_center = (caption["bbox"][1] + caption["bbox"][3]) / 2
+            nearest = min(
+                prose,
+                key=lambda item: abs(
+                    (item["bbox"][1] + item["bbox"][3]) / 2 - caption_center
+                ),
+            )
+            caption["related_element_ids"] = [nearest["element_id"]]
     return output
