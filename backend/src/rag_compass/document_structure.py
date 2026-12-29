@@ -24,7 +24,8 @@ def build_page_structure(blocks: list[dict], page_number: int) -> list[dict]:
     output = []
     previous_heading = None
     captions = []
-    for order, block in enumerate(sorted(blocks, key=lambda item: (item["bbox"][1], item["bbox"][0]))):
+    ordered = sorted(blocks, key=lambda item: (item["bbox"][1], item["bbox"][0]))
+    for order, block in enumerate(ordered):
         text = " ".join(block.get("text", "").split())
         kind = classify_block(text)
         if kind == "heading":
