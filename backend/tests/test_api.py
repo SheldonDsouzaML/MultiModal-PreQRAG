@@ -56,8 +56,26 @@ def test_upload_indexes_text_and_image_and_serves_asset(app, tmp_path):
     assert asset.status_code == 200
     assert asset.headers["content-type"].startswith("image/")
 
+    queried = client.post(
+        "/api/v1/query",
+        json={"question": "What does the research paper compare?", "top_k": 3},
+    )
+    assert queried.status_code == 200
+    assert queried.json()["evidence"]
+    assert queried.json()["retrieval_trace"]["returned_evidence"] >= 1
+
 
 
 def test_asset_endpoint_rejects_path_traversal(app):
     response = TestClient(app).get("/api/v1/assets/..%2Fsecret.txt")
     assert response.status_code == 404
+
+
+
+def test_metrics_endpoint_reports_request_counts_and_latency(app):
+    client = TestClient(app)
+    client.get("/api/v1/health")
+    response = client.get("/api/v1/metrics")
+    assert response.status_code == 200
+    assert response.json()["requests"] >= 1
+    assert response.json()["average_duration_ms"] >= 0
