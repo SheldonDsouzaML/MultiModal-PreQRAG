@@ -51,11 +51,20 @@ def create_app(
     store = store or SQLiteStore(settings.database_path)
     embedder = embedder or FastEmbedder(settings.embedding_model)
     generator = generator or build_generator(settings)
-    reranker = CrossEncoderReranker(settings.reranker_model) if settings.reranker_model.strip() else None
+    reranker = (
+        CrossEncoderReranker(settings.reranker_model)
+        if settings.reranker_model.strip()
+        else None
+    )
     if visual_embedder is None and settings.visual_retrieval_enabled:
-        visual_embedder = OpenCLIPEmbedder(settings.visual_model_name, settings.visual_pretrained)
+        visual_embedder = OpenCLIPEmbedder(
+            settings.visual_model_name, settings.visual_pretrained
+        )
     if verifier is None:
-        scorer = CrossEncoderNLIScorer(settings.verification_model) if settings.verification_model else None
+        scorer = (
+            CrossEncoderNLIScorer(settings.verification_model)
+            if settings.verification_model else None
+        )
         verifier = ClaimVerifier(scorer)
 
     document_service = DocumentService(settings, store, embedder, visual_embedder)
@@ -70,7 +79,10 @@ def create_app(
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
-        description="PreQRAG-inspired adaptive retrieval, native visual search, and claim-level evidence verification.",
+        description=(
+            "PreQRAG-inspired adaptive retrieval, native visual search, "
+            "and claim-level evidence verification."
+        ),
     )
     app.state.store = store
     app.state.visual_retrieval_enabled = visual_embedder is not None
@@ -86,7 +98,8 @@ def create_app(
     async def optional_api_key_auth(request: Request, call_next):
         # Health remains open for container orchestration. Set API_KEY before
         # exposing the service outside a trusted local machine.
-        if settings.api_key and request.method != "OPTIONS" and request.url.path != "/api/v1/health":
+        protected = request.url.path != "/api/v1/health"
+        if settings.api_key and request.method != "OPTIONS" and protected:
             supplied = request.headers.get("authorization", "")
             if not hmac.compare_digest(supplied, f"Bearer {settings.api_key}"):
                 return JSONResponse(
@@ -132,7 +145,10 @@ def create_app(
                     if uploaded_bytes > upload_limit:
                         raise HTTPException(
                             status_code=413,
-                            detail=f"PDF exceeds the configured {settings.max_upload_mb} MB upload limit.",
+                            detail=(
+                                f"PDF exceeds the configured "
+                                f"{settings.max_upload_mb} MB upload limit."
+                            ),
                         )
                     temporary_file.write(chunk)
             result = await run_in_threadpool(document_service.ingest_pdf, filename, temporary_path)
