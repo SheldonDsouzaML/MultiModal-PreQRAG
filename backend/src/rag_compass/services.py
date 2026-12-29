@@ -55,6 +55,10 @@ class DocumentService:
         page_count, elements = extract_multimodal_pdf(
             data, self.settings.asset_dir, self.settings.max_pdf_pages, self.vision
         )
+        page_metadata = {
+            element.page_number: element.metadata
+            for element in elements if element.modality == "text"
+        }
         pages = [(element.page_number, element.text)
                  for element in elements if element.modality == "text"]
         chunks = chunk_pages(
@@ -62,7 +66,13 @@ class DocumentService:
         )
         prepared = [{
             "text": chunk.text, "page_number": chunk.page_number, "modality": "text",
-            "metadata": {"chunk_index": chunk.chunk_index}, "asset_path": None,
+            "metadata": {
+                "chunk_index": chunk.chunk_index,
+                "page_structure": page_metadata.get(chunk.page_number, {}).get(
+                    "structure", []
+                ),
+            },
+            "asset_path": None,
         } for chunk in chunks]
         prepared.extend({
             "text": element.text, "page_number": element.page_number,
