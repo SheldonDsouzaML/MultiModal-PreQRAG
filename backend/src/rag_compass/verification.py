@@ -22,7 +22,9 @@ class CrossEncoderNLIScorer:
             try:
                 from sentence_transformers import CrossEncoder
             except ImportError as exc:
-                raise RuntimeError('Install verification support with: pip install -e ".[verify]"') from exc
+                raise RuntimeError(
+                    'Install verification support with: pip install -e ".[verify]"'
+                ) from exc
             self._model = CrossEncoder(self.model_name)
         return self._model
 
@@ -78,13 +80,18 @@ class ClaimVerifier:
                 "entailment": round(best_entailment, 4),
                 "contradiction": round(strongest_contradiction, 4),
             })
-        unsupported = sum(item["status"] in {"uncited", "unsupported", "contradicted"} for item in claims)
+        unsupported = sum(
+            item["status"] in {"uncited", "unsupported", "contradicted"}
+            for item in claims
+        )
         abstain = bool(claims) and unsupported == len(claims)
         return {
             "claims": claims,
             "claim_count": len(claims),
             "supported_claims": sum(item["status"] == "supported" for item in claims),
-            "unverified_claims": sum(item["status"] == "citation_linked_unverified" for item in claims),
+            "unverified_claims": sum(
+                item["status"] == "citation_linked_unverified" for item in claims
+            ),
             "unsupported_claims": unsupported,
             "abstained": abstain,
             "verification_mode": "nli_cross_encoder" if self.scorer else "citation_integrity_only",
