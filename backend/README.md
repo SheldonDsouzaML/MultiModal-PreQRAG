@@ -81,6 +81,19 @@ curl -X POST http://127.0.0.1:8000/api/v1/query \
 
 If `API_KEY` is configured, include `-H "Authorization: Bearer $API_KEY"` on API requests except health.
 
+
+## Large-document ingestion
+
+The research studio uses the asynchronous job API for uploads:
+
+- `POST /api/v1/documents/jobs` accepts a PDF and returns HTTP 202 with a `job_id`.
+- `GET /api/v1/documents/jobs/{job_id}` returns persistent status, stage, percentage, page counters, message, error and final document result.
+- `GET /api/v1/documents/jobs` lists active jobs.
+
+Jobs are recorded in SQLite. The API streams the uploaded body to a temporary file in 1 MiB chunks, then performs CPU-heavy extraction and embedding in the thread pool so health checks and other API requests remain responsive. One ingestion job runs at a time per application process to avoid multiplying CPU and memory pressure on a local machine. Progress is reported during page extraction, table analysis, chunking, embedding and database persistence. The older synchronous `POST /api/v1/documents` route remains available for compatibility.
+
+The current implementation persists job state and publishes a document only after all evidence has been embedded and stored. It does **not** yet checkpoint individual pages or resume an interrupted extraction after a process restart; an interrupted job must be uploaded again. The worker is in-process, not a distributed queue, so deploy a dedicated durable worker/queue before running multiple API replicas. Large PDFs can still take time: page complexity, vector drawings, embedded figures, OCR/vision settings and CPU performance all affect duration.
+
 ## Research evaluation
 
 From `backend/`:
