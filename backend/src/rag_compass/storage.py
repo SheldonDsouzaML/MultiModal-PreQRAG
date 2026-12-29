@@ -50,7 +50,9 @@ class SQLiteStore:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(chunks)")}
             migrations = {
                 "modality": "ALTER TABLE chunks ADD COLUMN modality TEXT NOT NULL DEFAULT 'text'",
-                "metadata_json": "ALTER TABLE chunks ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'",
+                "metadata_json": (
+                    "ALTER TABLE chunks ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'"
+                ),
                 "asset_path": "ALTER TABLE chunks ADD COLUMN asset_path TEXT",
                 "visual_embedding_json": "ALTER TABLE chunks ADD COLUMN visual_embedding_json TEXT",
             }
@@ -76,7 +78,10 @@ class SQLiteStore:
                     item["chunk_id"], document_id, item["page_number"], item["chunk_index"],
                     item["text"], json.dumps(item["embedding"]), item.get("modality", "text"),
                     json.dumps(item.get("metadata", {})), item.get("asset_path"),
-                    json.dumps(item["visual_embedding"]) if item.get("visual_embedding") is not None else None,
+                    (
+                        json.dumps(item["visual_embedding"])
+                        if item.get("visual_embedding") is not None else None
+                    ),
                 ) for item in chunks],
             )
 
