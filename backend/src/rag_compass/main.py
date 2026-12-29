@@ -1,14 +1,22 @@
 """FastAPI application factory."""
+
 import logging
 import tempfile
 from pathlib import Path
+
 from fastapi import FastAPI, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
+
 from rag_compass import __version__
 from rag_compass.config import Settings, get_settings
 from rag_compass.embeddings import Embedder, FastEmbedder
-from rag_compass.generation import EvidenceOnlyGenerator, OllamaGenerator, OpenAICompatibleGenerator
+from rag_compass.generation import (
+    EvidenceOnlyGenerator,
+    OllamaGenerator,
+    OpenAICompatibleGenerator,
+)
+from rag_compass.reranking import CrossEncoderReranker
 from rag_compass.schemas import DocumentResponse, HealthResponse, QueryRequest, QueryResponse
 from rag_compass.services import DocumentService, QueryService
 from rag_compass.storage import SQLiteStore
@@ -22,15 +30,18 @@ def build_generator(settings: Settings):
         return OllamaGenerator(settings.ollama_base_url, settings.ollama_model)
     if provider in {"openai", "openai-compatible"}:
         return OpenAICompatibleGenerator(
-            settings.openai_compatible_base_url, settings.generation_model,
+            settings.openai_compatible_base_url,
+            settings.generation_model,
             settings.openai_compatible_api_key,
         )
     return EvidenceOnlyGenerator()
 
 
 def create_app(
-    settings: Settings | None = None, store: SQLiteStore | None = None,
-    embedder: Embedder | None = None, generator=None,
+    settings: Settings | None = None,
+    store: SQLiteStore | None = None,
+    embedder: Embedder | None = None,
+    generator=None,
 ) -> FastAPI:
     settings = settings or get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -39,14 +50,27 @@ def create_app(
     store = store or SQLiteStore(settings.database_path)
     embedder = embedder or FastEmbedder(settings.embedding_model)
     generator = generator or build_generator(settings)
+    reranker = (
+        CrossEncoderReranker(settings.reranker_model)
+        if settings.reranker_model.strip()
+        else None
+    )
     document_service = DocumentService(settings, store, embedder)
     query_service = QueryService(
-        store, embedder, generator, default_top_k=settings.retrieval_top_k,
+        store,
+        embedder,
+        generator,
+        default_top_k=settings.retrieval_top_k,
         candidate_limit=settings.max_retrieval_candidates,
+        reranker=reranker,
     )
     app = FastAPI(
-        title=settings.app_name, version=__version__,
-        description="Layout-aware PDF evidence ingestion with hybrid and adaptive retrieval.",
+        title=settings.app_name,
+        version=__version__,
+        description=(
+            "PreQRAG-inspired question preprocessing, hybrid retrieval, optional "
+            "cross-encoder reranking, and page-linked multimodal document evidence."
+        ),
     )
     app.state.store = store
 
@@ -55,7 +79,8 @@ def create_app(
         return HealthResponse(status="ok", service=settings.app_name, version=__version__)
 
     @app.post(
-        "/api/v1/documents", response_model=DocumentResponse,
+        "/api/v1/documents",
+        response_model=DocumentResponse,
         status_code=status.HTTP_201_CREATED,
     )
     async def upload_document(file: UploadFile = File(...)):
@@ -66,11 +91,12 @@ def create_app(
         uploaded_bytes = 0
         temporary_path: Path | None = None
         try:
-            # Stream the request body to disk. This avoids duplicating a large PDF
-            # in application memory before parsing and indexing it.
             with tempfile.NamedTemporaryFile(
-                mode="wb", suffix=".pdf", prefix="upload-",
-                dir=settings.upload_dir, delete=False,
+                mode="wb",
+                suffix=".pdf",
+                prefix="upload-",
+                dir=settings.upload_dir,
+                delete=False,
             ) as temporary_file:
                 temporary_path = Path(temporary_file.name)
                 while chunk := await file.read(1024 * 1024):
@@ -115,16 +141,12 @@ def create_app(
     @app.delete("/api/v1/documents/{document_id}")
     def delete_document(document_id: str):
         chunks = store.get_chunks([document_id])
-        if not chunks:
-            if not store.delete_document(document_id):
-                raise HTTPException(status_code=404, detail="Document not found.")
-        else:
-            if not store.delete_document(document_id):
-                raise HTTPException(status_code=404, detail="Document not found.")
-            for item in chunks:
-                asset_name = item.get("asset_path")
-                if asset_name and Path(asset_name).name == asset_name:
-                    (settings.asset_dir / asset_name).unlink(missing_ok=True)
+        if not store.delete_document(document_id):
+            raise HTTPException(status_code=404, detail="Document not found.")
+        for item in chunks:
+            asset_name = item.get("asset_path")
+            if asset_name and Path(asset_name).name == asset_name:
+                (settings.asset_dir / asset_name).unlink(missing_ok=True)
         return {"deleted": True, "document_id": document_id}
 
     @app.post("/api/v1/query", response_model=QueryResponse)
