@@ -9,11 +9,13 @@ from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 from pathlib import Path
+from collections.abc import Callable
 import re
 import uuid
 import fitz
 import httpx
 import pdfplumber
+from rag_compass.document_structure import build_page_structure
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ def _ocr_image(image_bytes: bytes) -> str:
 def extract_multimodal_pdf(
     data: bytes | Path, asset_dir: Path, max_pages: int = 0,
     vision_describer: VisionDescriber | None = None,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
 ) -> tuple[int, list[EvidenceElement]]:
     """Extract page text, table structures and embedded images from a PDF."""
     if not data:
@@ -103,13 +106,42 @@ def extract_multimodal_pdf(
             raise ValueError(f"PDF exceeds the configured {max_pages}-page limit.")
         asset_dir.mkdir(parents=True, exist_ok=True)
         elements: list[EvidenceElement] = []
+        structures_by_page: dict[int, list[dict]] = {}
+        table_candidate_pages: set[int] = set()
+        visual_candidate_pages: set[int] = set()
         for page_index, page in enumerate(document, start=1):
-            text = _clean(page.get_text("text"))
-            if text:
+            # Extract text blocks once. Reuse the block text for both structure
+            # analysis and page text instead of invoking PyMuPDF twice per page.
+            text_blocks = [
+                block for block in page.get_text("blocks")
+                if len(block) >= 5 and block[4].strip()
+            ]
+            raw_blocks = [
+                {"text": block[4], "bbox": block[:4]} for block in text_blocks
+            ]
+            page_text = _clean("\n".join(block[4] for block in text_blocks))
+            structure = build_page_structure(raw_blocks, page_index)
+            structures_by_page[page_index] = structure
+            if re.search(r"\btable\s+\d+\b", page_text, re.IGNORECASE):
+                table_candidate_pages.add(page_index)
+            if re.search(
+                r"\b(fig(?:ure)?|chart|plot|diagram|architecture|pipeline)\b",
+                page_text, re.IGNORECASE,
+            ):
+                visual_candidate_pages.add(page_index)
+            if page_text:
                 elements.append(EvidenceElement(
-                    text, page_index, "text", {"extractor": "pymupdf"}
+                    page_text, page_index, "text",
+                    {"extractor": "pymupdf", "structure": structure}
                 ))
-            for image_index, image_info in enumerate(page.get_images(full=True), start=1):
+            for node in structure:
+                if node["element_type"] == "caption":
+                    elements.append(EvidenceElement(
+                        node["text"], page_index, "caption",
+                        {key: value for key, value in node.items() if key != "text"}
+                    ))
+            image_infos = page.get_images(full=True)
+            for image_index, image_info in enumerate(image_infos, start=1):
                 extracted = document.extract_image(image_info[0])
                 image_bytes = extracted["image"]
                 extension = extracted.get("ext", "png")
@@ -117,6 +149,21 @@ def extract_multimodal_pdf(
                 asset_name = f"{uuid.uuid4().hex}-{digest}.{extension}"
                 (asset_dir / asset_name).write_bytes(image_bytes)
                 mime = "image/jpeg" if extension in {"jpg", "jpeg"} else f"image/{extension}"
+                image_rects = page.get_image_rects(image_info[0])
+                image_bbox = list(image_rects[0]) if image_rects else None
+                nearest_caption = None
+                if image_bbox:
+                    candidates = [
+                        node for node in structure if node["element_type"] == "caption"
+                    ]
+                    if candidates:
+                        nearest_caption = min(
+                            candidates,
+                            key=lambda node: abs(
+                                (node["bbox"][1] + node["bbox"][3]) / 2
+                                - (image_bbox[1] + image_bbox[3]) / 2
+                            ),
+                        )
                 description = ""
                 if vision_describer:
                     try:
@@ -131,13 +178,20 @@ def extract_multimodal_pdf(
                     page_index, "image",
                     {"image_index": image_index, "mime_type": mime,
                      "description_source": source, "description": description,
-                     "ocr_text": ocr_text},
+                     "ocr_text": ocr_text, "bbox": image_bbox,
+                     "element_id": f"p{page_index}-figure{image_index}",
+                     "related_caption_ids": [nearest_caption["element_id"]]
+                         if nearest_caption else []},
                     asset_name,
                 ))
             # Some scientific plots are drawn as PDF vectors rather than embedded
             # raster images. Preserve a page visual when it contains substantial
             # vector drawing content and no raster figure was found.
-            if not page.get_images(full=True) and len(page.get_drawings()) >= 8:
+            if (
+                page_index in visual_candidate_pages
+                and not image_infos
+                and len(page.get_drawings()) >= 8
+            ):
                 rendered = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
                 image_bytes = rendered.tobytes("png")
                 asset_name = f"{uuid.uuid4().hex}-page-{page_index}.png"
@@ -157,16 +211,61 @@ def extract_multimodal_pdf(
                      "description": description, "ocr_text": ocr_text},
                     asset_name,
                 ))
-        with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
-            for page_index, page in enumerate(pdf.pages, start=1):
-                for table_index, table in enumerate(page.extract_tables() or [], start=1):
-                    table_text = _table_to_text(table)
-                    if table_text:
-                        elements.append(EvidenceElement(
-                            f"Table {table_index} on page {page_index}:\n{table_text}",
-                            page_index, "table",
-                            {"table_index": table_index, "rows": len(table)},
-                        ))
+            if progress_callback:
+                progress_callback("extracting", page_index, document.page_count,
+                                  f"Extracted page {page_index} of {document.page_count}.")
+        # pdfplumber table parsing is substantially more expensive than text
+        # extraction. Only construct page objects for pages with an explicit
+        # numbered table reference; ordinary prose pages skip this second pass.
+        if table_candidate_pages:
+            with pdfplumber.open(
+                str(data) if isinstance(data, Path) else BytesIO(data)
+            ) as pdf:
+                for page_index in sorted(table_candidate_pages):
+                    page = pdf.pages[page_index - 1]
+                    structure = structures_by_page.get(page_index, [])
+                    found_tables = page.find_tables() if len(page.edges) >= 4 else []
+                    for table_index, table_finder in enumerate(found_tables, start=1):
+                        table = table_finder.extract()
+                        table_text = _table_to_text(table)
+                        if table_text:
+                            table_bbox = list(table_finder.bbox)
+                            nearest_caption = None
+                            if table_bbox:
+                                candidates = [
+                                    node for node in structure
+                                    if node["element_type"] == "caption"
+                                ]
+                                if candidates:
+                                    nearest_caption = min(
+                                        candidates,
+                                        key=lambda node: abs(
+                                            (node["bbox"][1] + node["bbox"][3]) / 2
+                                            - (table_bbox[1] + table_bbox[3]) / 2
+                                        ),
+                                    )
+                            elements.append(EvidenceElement(
+                                f"Table {table_index} on page {page_index}:\n{table_text}",
+                                page_index, "table",
+                                {
+                                    "table_index": table_index,
+                                    "rows": len(table),
+                                    "bbox": table_bbox,
+                                    "element_id": f"p{page_index}-table{table_index}",
+                                    "related_caption_ids": (
+                                        [nearest_caption["element_id"]]
+                                        if nearest_caption else []
+                                    ),
+                                },
+                            ))
+                    if progress_callback:
+                        progress_callback(
+                            "tables", page_index, document.page_count,
+                            (
+                                f"Checked tables on candidate page {page_index} "
+                                f"of {document.page_count}."
+                            ),
+                        )
         if not elements:
             raise ValueError(
                 "No extractable text, tables or figures were found in this PDF."

@@ -35,9 +35,14 @@ def evaluate_paired_query(
     started = perf_counter()
     ranked_lists = []
     adaptive_stats = []
-    for planned_query in plan.queries:
+    for sparse_query, dense_query in plan.retrieval_pairs:
         results, stats = retriever.search(
-            planned_query, chunks, top_k=candidate_limit, candidate_limit=candidate_limit
+            question,
+            chunks,
+            top_k=candidate_limit,
+            candidate_limit=candidate_limit,
+            lexical_query=sparse_query,
+            dense_query=dense_query,
         )
         ranked_lists.append([item["chunk_id"] for item in results])
         adaptive_stats.append(stats)
@@ -62,14 +67,14 @@ def evaluate_paired_query(
         "adaptive": {
             "metrics": adaptive_metrics,
             "latency_seconds": adaptive_seconds,
-            "retrieval_calls": len(plan.queries) if chunks else 0,
+            "retrieval_calls": len(plan.retrieval_pairs) if chunks else 0,
             "retrieved_chunk_ids": adaptive_ids,
             "retrieval_stats": {
-                "lexical_candidates": max(
-                    (item["lexical_candidates"] for item in adaptive_stats), default=0
+                "lexical_candidates": sum(
+                    item["lexical_candidates"] for item in adaptive_stats
                 ),
-                "dense_candidates": max(
-                    (item["dense_candidates"] for item in adaptive_stats), default=0
+                "dense_candidates": sum(
+                    item["dense_candidates"] for item in adaptive_stats
                 ),
             },
         },

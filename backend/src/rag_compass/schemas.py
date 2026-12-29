@@ -1,4 +1,5 @@
 """Typed API request and response models."""
+from typing import Any
 from pydantic import BaseModel, Field
 
 
@@ -6,12 +7,13 @@ class HealthResponse(BaseModel):
     status: str
     service: str
     version: str
+    capabilities: dict[str, bool] = Field(default_factory=dict)
 
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=3, max_length=4000)
     document_ids: list[str] | None = None
-    top_k: int = Field(default=5, ge=1, le=20)
+    top_k: int = Field(default=3, ge=1, le=20)
 
 
 class EvidenceItem(BaseModel):
@@ -32,7 +34,8 @@ class QueryResponse(BaseModel):
     answer: str
     generation_mode: str
     evidence: list[EvidenceItem]
-    retrieval_trace: dict[str, int | str | float | bool]
+    retrieval_trace: dict[str, Any]
+    claim_verification: dict[str, Any] = Field(default_factory=dict)
 
 
 class DocumentResponse(BaseModel):
@@ -42,3 +45,4 @@ class DocumentResponse(BaseModel):
     chunk_count: int
     status: str
     modality_counts: dict[str, int] = Field(default_factory=dict)
+    native_visual_vectors: int = 0

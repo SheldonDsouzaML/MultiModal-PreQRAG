@@ -1,4 +1,5 @@
-"""Question-aware query planning inspired by PreQRAG."""
+"""Question classification and query preprocessing inspired by PreQRAG."""
+
 from collections.abc import Callable
 from dataclasses import dataclass
 import re
@@ -11,18 +12,16 @@ _STOPWORDS = {
     "this", "to", "use", "used", "using", "was", "what", "when", "where",
     "which", "who", "why", "with",
 }
-_MULTI_HOP_MARKERS = (
-    "compare", "comparison", "relationship", "difference", "impact", "across",
-    "both", "and then", "how does", "why does", "between the papers",
-    "across the papers", "each paper", "multiple studies",
-)
 _MULTI_SCOPE_MARKERS = (
-    "compare", "comparison", "between", "across", "both papers",
-    "these papers", "multiple documents", "across studies", "each paper",
+    "compare", "comparison", "contrast", "contrasting", "difference between",
+    "differences between", "similarities between", "across the papers",
+    "across studies", "across documents", "multiple documents",
+    "each paper", "both papers", "these papers", "two papers",
+    "according to each", "respectively",
 )
 _SINGLE_SCOPE_MARKERS = (
     "this paper", "the paper", "this document", "the document",
-    "according to the paper", "in this study", "in the paper",
+    "this study", "the study", "according to the paper", "in this study",
 )
 QueryRewriter = Callable[[str, str], list[str]]
 ScopeClassifier = Callable[[str], str]
@@ -30,103 +29,156 @@ ScopeClassifier = Callable[[str], str]
 
 @dataclass(frozen=True)
 class QueryPlan:
+    """A retrieval plan with channel-specific single-doc rewrites or subquestions."""
+
     scope: str
     complexity: str
     strategy: str
     queries: list[str]
     reason: str
+    sparse_query: str
+    dense_query: str
+    sub_questions: list[str]
 
-    def as_trace(self) -> dict[str, str | int]:
+    @property
+    def retrieval_pairs(self) -> list[tuple[str, str]]:
+        if self.scope == "single_document":
+            return [(self.sparse_query, self.dense_query)]
+        return [(query, query) for query in self.sub_questions]
+
+    def as_trace(self) -> dict[str, str | int | list[str]]:
         return {
             "query_scope": self.scope,
             "query_complexity": self.complexity,
             "retrieval_strategy": self.strategy,
-            "planned_query_count": len(self.queries),
+            "planned_query_count": len(self.retrieval_pairs),
             "planning_reason": self.reason,
+            "sparse_query": self.sparse_query,
+            "dense_query": self.dense_query,
+            "sub_questions": self.sub_questions,
         }
 
 
 class AdaptiveQueryPlanner:
-    """Classify the question, then rewrite or decompose it for retrieval."""
+    """Implements PreQRAG's single-vs-multi routing and targeted preprocessing."""
 
     def __init__(
         self,
         rewriter: QueryRewriter | None = None,
         classifier: ScopeClassifier | None = None,
-        max_queries: int = 4,
+        max_queries: int = 2,
     ):
         self.rewriter = rewriter
         self.classifier = classifier
-        self.max_queries = max(1, min(max_queries, 4))
+        self.max_queries = max(1, min(max_queries, 2))
 
-    def _fallback_scope(self, question: str, document_count: int) -> str:
-        lowered = question.lower()
+    @staticmethod
+    def classify_rule_based(question: str) -> str:
+        """Conservative rule-based scope classifier; corpus size is not a label."""
+        lowered = " ".join(question.lower().split())
         if any(marker in lowered for marker in _MULTI_SCOPE_MARKERS):
+            return "multi_document"
+        if re.search(r"\b(compare|contrast|evaluate)\b", lowered):
             return "multi_document"
         if any(marker in lowered for marker in _SINGLE_SCOPE_MARKERS):
             return "single_document"
-        return "multi_document" if document_count > 1 else "single_document"
+        return "single_document"
 
-    def _fallback_queries(self, question: str, complexity: str) -> list[str]:
+    def _fallback_single_rewrites(self, question: str) -> tuple[str, str]:
         terms = [
             token for token in _TOKEN.findall(question.lower())
             if token not in _STOPWORDS and len(token) > 2
         ]
-        keyword_query = " ".join(dict.fromkeys(terms))
-        queries = [question]
-        if len(terms) >= 3 and keyword_query.lower() != question.lower():
-            queries.append(keyword_query)
-        if complexity == "multi_hop":
-            parts = re.split(r"\b(?:and then|and)\b", question, flags=re.IGNORECASE)
-            for part in parts:
-                part_terms = [
-                    token for token in _TOKEN.findall(part.lower())
-                    if token not in _STOPWORDS and len(token) > 2
-                ]
-                if len(part_terms) >= 2:
-                    queries.append(" ".join(part_terms))
-        return list(dict.fromkeys(queries))[: self.max_queries]
+        sparse = " ".join(dict.fromkeys(terms)) or question
+        return sparse, question
 
-    def plan(self, question: str, document_count: int) -> QueryPlan:
+    @staticmethod
+    def _fallback_subquestions(question: str) -> list[str]:
+        """Split explicit comparison clauses without inventing missing facts."""
         normalized = " ".join(question.split())
-        lowered = normalized.lower()
-        markers = [marker for marker in _MULTI_HOP_MARKERS if marker in lowered]
-        scope = self._fallback_scope(normalized, document_count)
-        strategy = "deterministic_fallback"
+        patterns = (
+            r"\bwhereas\b", r"\bwhile\b", r"\bversus\b", r"\bvs\.?\b",
+            r"\band\s+how\b", r"\band\s+what\b",
+        )
+        for pattern in patterns:
+            parts = re.split(pattern, normalized, maxsplit=1, flags=re.IGNORECASE)
+            if len(parts) == 2 and all(len(part.strip()) >= 8 for part in parts):
+                return [part.strip(" ,?") + "?" for part in parts]
+        parts = re.split(r"\s+and\s+", normalized, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) == 2 and all(len(part.strip()) >= 10 for part in parts):
+            return [part.strip(" ,?") + "?" for part in parts]
+        return [normalized]
+
+    @staticmethod
+    def _clean(values: list[str]) -> list[str]:
+        cleaned = (
+            " ".join(value.split())
+            for value in values
+            if isinstance(value, str) and value.strip()
+        )
+        return list(dict.fromkeys(cleaned))[:2]
+
+    def plan(self, question: str, document_count: int = 0) -> QueryPlan:
+        normalized = " ".join(question.split())
+        if not normalized:
+            raise ValueError("Question cannot be empty.")
+
+        scope = self.classify_rule_based(normalized)
+        strategy = "rule_based_classification"
         if self.classifier is not None:
             try:
                 classified = self.classifier(normalized)
                 if classified in {"single_document", "multi_document"}:
                     scope = classified
-                    strategy = "model_classified"
+                    strategy = "provider_classification"
             except Exception:
-                strategy = "deterministic_fallback_after_classification_error"
+                strategy = "rule_based_after_classifier_error"
 
-        complexity = "multi_hop" if markers or scope == "multi_document" else "single_hop"
-        queries = self._fallback_queries(normalized, complexity)
-        if self.rewriter is not None:
-            try:
-                transformed = self.rewriter(normalized, scope)
-                cleaned = [
-                    " ".join(query.split())
-                    for query in transformed
-                    if isinstance(query, str) and query.strip()
-                ]
-                if cleaned:
-                    queries = list(dict.fromkeys([normalized, *cleaned]))[: self.max_queries]
-                    strategy = (
-                        "preqrag_decompose" if scope == "multi_document"
-                        else "preqrag_rewrite"
-                    )
-            except Exception:
-                strategy = "deterministic_fallback_after_rewrite_error"
+        if scope == "single_document":
+            sparse_query, dense_query = self._fallback_single_rewrites(normalized)
+            if self.rewriter is not None:
+                try:
+                    rewrites = self._clean(self.rewriter(normalized, scope))
+                    if len(rewrites) >= 2:
+                        sparse_query, dense_query = rewrites[0], rewrites[1]
+                        strategy = "preqrag_dual_rewrite"
+                    elif len(rewrites) == 1:
+                        sparse_query = rewrites[0]
+                        strategy = "preqrag_partial_rewrite_fallback"
+                except Exception:
+                    strategy = "rule_based_after_rewrite_error"
+            queries = list(dict.fromkeys([sparse_query, dense_query]))
+            complexity = "single_hop"
+            sub_questions: list[str] = []
+        else:
+            sub_questions = self._fallback_subquestions(normalized)
+            if self.rewriter is not None:
+                try:
+                    rewritten = self._clean(self.rewriter(normalized, scope))
+                    if len(rewritten) == 2:
+                        sub_questions = rewritten
+                        strategy = "preqrag_decomposition"
+                    elif len(rewritten) == 1:
+                        strategy = "partial_decomposition_fallback"
+                except Exception:
+                    strategy = "rule_based_after_decomposition_error"
+            queries = sub_questions
+            sparse_query = dense_query = normalized
+            complexity = "multi_hop"
 
         preprocessing = (
-            "model-assisted targeted preprocessing"
-            if strategy.startswith("preqrag")
-            else "classified with fallback query variants"
+            "two channel-specific rewrites"
+            if scope == "single_document"
+            else "bounded sub-question decomposition"
         )
-        reason = f"{scope} question; {complexity}; {preprocessing}"
-        if markers:
-            reason += f"; question cues: {', '.join(markers)}"
-        return QueryPlan(scope, complexity, strategy, queries, reason)
+        reason = f"{scope} question classified before retrieval; {preprocessing}"
+        return QueryPlan(
+            scope=scope,
+            complexity=complexity,
+            strategy=strategy,
+            queries=queries,
+            reason=reason,
+            sparse_query=sparse_query,
+            dense_query=dense_query,
+            sub_questions=sub_questions,
+        )

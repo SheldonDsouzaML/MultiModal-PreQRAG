@@ -1,12 +1,13 @@
 """Application settings loaded from environment variables."""
 from functools import lru_cache
 from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
-    app_name: str = "RAG-Compass Multimodal"
+    app_name: str = "MultiModal PreQRAG"
     app_env: str = "development"
     log_level: str = "INFO"
     data_dir: Path = Path("data")
@@ -21,15 +22,19 @@ class Settings(BaseSettings):
     openai_compatible_api_key: str = ""
     generation_model: str = ""
     vision_model: str = ""
-    # 1024 MB default; set to 0 only when an upstream proxy and host have
-    # deliberately been provisioned for unbounded uploads.
+    reranker_model: str = ""
+    visual_retrieval_enabled: bool = False
+    visual_model_name: str = "ViT-B-32"
+    visual_pretrained: str = "laion2b_s34b_b79k"
+    verification_model: str = ""
+    api_key: str = ""
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173"
     max_upload_mb: int = 1024
-    # 0 disables the page-count cap. Memory, disk and processing time still apply.
     max_pdf_pages: int = 0
     chunk_size: int = 900
     chunk_overlap: int = 150
     embedding_batch_size: int = 64
-    retrieval_top_k: int = 5
+    retrieval_top_k: int = 3
     max_retrieval_candidates: int = 100
 
     @property
@@ -39,6 +44,10 @@ class Settings(BaseSettings):
     @property
     def asset_dir(self) -> Path:
         return self.data_dir / "assets"
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [value.strip() for value in self.cors_origins.split(",") if value.strip()]
 
 
 @lru_cache
