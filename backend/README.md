@@ -69,6 +69,8 @@ Caption/figure linking uses spatial heuristics and should be inspected on multi-
 
 ## API quick start
 
+`GET /api/v1/health` exposes active capability flags; `GET /api/v1/metrics` reports process-local request counts, error rate and average request duration. Request timing is also logged and returned in `X-Request-Duration-Ms`.
+
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/documents -F "file=@./sample.pdf"
 curl http://127.0.0.1:8000/api/v1/documents
