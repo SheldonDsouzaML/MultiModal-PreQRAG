@@ -1,4 +1,4 @@
-"""SQLite persistence for documents and multimodal evidence elements."""
+"""SQLite persistence for documents, evidence elements and visual vectors."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
@@ -42,23 +42,22 @@ class SQLiteStore:
                     page_number INTEGER NOT NULL, chunk_index INTEGER NOT NULL,
                     text TEXT NOT NULL, embedding_json TEXT NOT NULL,
                     modality TEXT NOT NULL DEFAULT 'text',
-                    metadata_json TEXT NOT NULL DEFAULT '{}', asset_path TEXT
+                    metadata_json TEXT NOT NULL DEFAULT '{}', asset_path TEXT,
+                    visual_embedding_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id);
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(chunks)")}
-            for name, statement in {
+            migrations = {
                 "modality": "ALTER TABLE chunks ADD COLUMN modality TEXT NOT NULL DEFAULT 'text'",
-                "metadata_json": (
-                    "ALTER TABLE chunks ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'"
-                ),
+                "metadata_json": "ALTER TABLE chunks ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'",
                 "asset_path": "ALTER TABLE chunks ADD COLUMN asset_path TEXT",
-            }.items():
+                "visual_embedding_json": "ALTER TABLE chunks ADD COLUMN visual_embedding_json TEXT",
+            }
+            for name, statement in migrations.items():
                 if name not in columns:
                     db.execute(statement)
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_chunks_modality ON chunks(modality)"
-            )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_chunks_modality ON chunks(modality)")
 
     def add_document(
         self, document_id: str, filename: str, page_count: int, chunks: list[dict[str, Any]]
@@ -71,18 +70,22 @@ class SQLiteStore:
             db.executemany(
                 """INSERT INTO chunks
                 (chunk_id,document_id,page_number,chunk_index,text,embedding_json,
-                 modality,metadata_json,asset_path) VALUES (?,?,?,?,?,?,?,?,?)""",
+                 modality,metadata_json,asset_path,visual_embedding_json)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 [(
                     item["chunk_id"], document_id, item["page_number"], item["chunk_index"],
                     item["text"], json.dumps(item["embedding"]), item.get("modality", "text"),
                     json.dumps(item.get("metadata", {})), item.get("asset_path"),
+                    json.dumps(item["visual_embedding"]) if item.get("visual_embedding") is not None else None,
                 ) for item in chunks],
             )
 
     def list_documents(self) -> list[dict[str, Any]]:
         with self._connection() as db:
             rows = db.execute("""
-                SELECT d.document_id,d.filename,d.page_count,COUNT(c.chunk_id) AS chunk_count
+                SELECT d.document_id,d.filename,d.page_count,COUNT(c.chunk_id) AS chunk_count,
+                       SUM(CASE WHEN c.modality='image' THEN 1 ELSE 0 END) AS image_count,
+                       SUM(CASE WHEN c.modality='table' THEN 1 ELSE 0 END) AS table_count
                 FROM documents d LEFT JOIN chunks c ON c.document_id=d.document_id
                 GROUP BY d.document_id ORDER BY d.created_at DESC
             """).fetchall()
@@ -90,7 +93,8 @@ class SQLiteStore:
 
     def get_chunks(self, document_ids: list[str] | None = None) -> list[dict[str, Any]]:
         query = """SELECT c.chunk_id,c.document_id,d.filename,c.page_number,c.chunk_index,
-                          c.text,c.embedding_json,c.modality,c.metadata_json,c.asset_path
+                          c.text,c.embedding_json,c.modality,c.metadata_json,c.asset_path,
+                          c.visual_embedding_json
                    FROM chunks c JOIN documents d ON d.document_id=c.document_id"""
         params: list[str] = []
         if document_ids is not None:
@@ -106,6 +110,8 @@ class SQLiteStore:
                 item = dict(row)
                 item["embedding"] = json.loads(item.pop("embedding_json"))
                 item["metadata"] = json.loads(item.pop("metadata_json"))
+                visual = item.pop("visual_embedding_json")
+                item["visual_embedding"] = json.loads(visual) if visual else None
                 result.append(item)
             return result
 
