@@ -201,7 +201,18 @@ class QueryService:
         answer, citation_stats = validate_citation_references(
             answer, {item["chunk_id"] for item in results}
         )
-        verification = self.verifier.verify(answer, results)
+        verification = (
+            self.verifier.verify(answer, results)
+            if results else {
+                "claims": [],
+                "claim_count": 0,
+                "supported_claims": 0,
+                "unverified_claims": 0,
+                "unsupported_claims": 0,
+                "abstained": False,
+                "verification_mode": "not_applicable_no_evidence",
+            }
+        )
         if verification["abstained"]:
             answer = (
                 "I’m unable to provide a reliable answer because none of the generated "
