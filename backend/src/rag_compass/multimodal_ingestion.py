@@ -107,14 +107,28 @@ def extract_multimodal_pdf(
         asset_dir.mkdir(parents=True, exist_ok=True)
         elements: list[EvidenceElement] = []
         structures_by_page: dict[int, list[dict]] = {}
+        table_candidate_pages: set[int] = set()
+        visual_candidate_pages: set[int] = set()
         for page_index, page in enumerate(document, start=1):
-            raw_blocks = [
-                {"text": block[4], "bbox": block[:4]}
-                for block in page.get_text("blocks") if len(block) >= 5 and block[4].strip()
+            # Extract text blocks once. Reuse the block text for both structure
+            # analysis and page text instead of invoking PyMuPDF twice per page.
+            text_blocks = [
+                block for block in page.get_text("blocks")
+                if len(block) >= 5 and block[4].strip()
             ]
+            raw_blocks = [
+                {"text": block[4], "bbox": block[:4]} for block in text_blocks
+            ]
+            page_text = _clean("\\n".join(block[4] for block in text_blocks))
             structure = build_page_structure(raw_blocks, page_index)
             structures_by_page[page_index] = structure
-            page_text = _clean(page.get_text("text"))
+            if re.search(r"\\btable\\s+\\d+\\b", page_text, re.IGNORECASE):
+                table_candidate_pages.add(page_index)
+            if re.search(
+                r"\\b(fig(?:ure)?|chart|plot|diagram|architecture|pipeline)\\b",
+                page_text, re.IGNORECASE,
+            ):
+                visual_candidate_pages.add(page_index)
             if page_text:
                 elements.append(EvidenceElement(
                     page_text, page_index, "text",
@@ -172,7 +186,11 @@ def extract_multimodal_pdf(
             # Some scientific plots are drawn as PDF vectors rather than embedded
             # raster images. Preserve a page visual when it contains substantial
             # vector drawing content and no raster figure was found.
-            if not page.get_images(full=True) and len(page.get_drawings()) >= 8:
+            if (
+                page_index in visual_candidate_pages
+                and not page.get_images(full=True)
+                and len(page.get_drawings()) >= 8
+            ):
                 rendered = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
                 image_bytes = rendered.tobytes("png")
                 asset_name = f"{uuid.uuid4().hex}-page-{page_index}.png"
@@ -195,17 +213,18 @@ def extract_multimodal_pdf(
             if progress_callback:
                 progress_callback("extracting", page_index, document.page_count,
                                   f"Extracted page {page_index} of {document.page_count}.")
-        with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
-            for page_index, page in enumerate(pdf.pages, start=1):
-                structure = structures_by_page.get(page_index, [])
-                # Detect tables once per page. Calling page.extract_tables() here
-                # would run pdfplumber's table detection a second time after
-                # find_tables(), which is especially expensive on long PDFs.
-                # pdfplumber's default line-based table strategy cannot discover a
-                # ruled table without enough geometric edges. Avoid invoking its
-                # expensive detector on prose-only pages.
-                found_tables = page.find_tables() if len(page.edges) >= 4 else []
-                for table_index, table_finder in enumerate(found_tables, start=1):
+        # pdfplumber table parsing is substantially more expensive than text
+        # extraction. Only construct page objects for pages with an explicit
+        # numbered table reference; ordinary prose pages skip this second pass.
+        if table_candidate_pages:
+            with pdfplumber.open(
+                str(data) if isinstance(data, Path) else BytesIO(data)
+            ) as pdf:
+                for page_index in sorted(table_candidate_pages):
+                    page = pdf.pages[page_index - 1]
+                    structure = structures_by_page.get(page_index, [])
+                    found_tables = page.find_tables() if len(page.edges) >= 4 else []
+                    for table_index, table_finder in enumerate(found_tables, start=1):
                     table = table_finder.extract()
                     table_text = _table_to_text(table)
                     if table_text:
@@ -238,9 +257,11 @@ def extract_multimodal_pdf(
                                 ),
                             },
                         ))
-                if progress_callback:
-                    progress_callback("tables", page_index, len(pdf.pages),
-                                      f"Checked tables on page {page_index} of {len(pdf.pages)}.")
+                    if progress_callback:
+                        progress_callback(
+                            "tables", page_index, document.page_count,
+                            f"Checked tables on candidate page {page_index} of {document.page_count}.",
+                        )
         if not elements:
             raise ValueError(
                 "No extractable text, tables or figures were found in this PDF."
