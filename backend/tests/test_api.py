@@ -79,3 +79,39 @@ def test_metrics_endpoint_reports_request_counts_and_latency(app):
     assert response.status_code == 200
     assert response.json()["requests"] >= 1
     assert response.json()["average_duration_ms"] >= 0
+
+def test_background_upload_job_completes_and_is_pollable(app):
+    import fitz
+
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((72, 72), "A scalable document ingestion system processes research evidence.")
+    pdf_bytes = document.tobytes()
+    document.close()
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/v1/documents/jobs",
+        files={"file": ("large-paper.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+
+    job = client.get(f"/api/v1/documents/jobs/{job_id}")
+    assert job.status_code == 200
+    payload = job.json()
+    assert payload["status"] == "completed"
+    assert payload["progress"] == 1.0
+    assert payload["result"]["page_count"] == 1
+    assert payload["result"]["document_id"]
+    assert len(app.state.store.list_documents()) == 1
+
+
+def test_background_upload_job_rejects_non_pdf(app):
+    client = TestClient(app)
+    response = client.post(
+        "/api/v1/documents/jobs",
+        files={"file": ("notes.txt", b"not a pdf", "text/plain")},
+    )
+    assert response.status_code == 415
+
