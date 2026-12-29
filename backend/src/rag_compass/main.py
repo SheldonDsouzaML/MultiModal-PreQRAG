@@ -1,6 +1,7 @@
 """FastAPI application factory with optional local security and multimodal models."""
 import hmac
 import logging
+from time import perf_counter
 import tempfile
 from pathlib import Path
 
@@ -85,6 +86,7 @@ def create_app(
         ),
     )
     app.state.store = store
+    app.state.metrics = {"requests": 0, "errors": 0, "total_duration_ms": 0.0}
     app.state.visual_retrieval_enabled = visual_embedder is not None
     app.add_middleware(
         CORSMiddleware,
@@ -98,19 +100,34 @@ def create_app(
     async def optional_api_key_auth(request: Request, call_next):
         # Health remains open for container orchestration. Set API_KEY before
         # exposing the service outside a trusted local machine.
+        started = perf_counter()
         protected = request.url.path != "/api/v1/health"
         if settings.api_key and request.method != "OPTIONS" and protected:
             supplied = request.headers.get("authorization", "")
             if not hmac.compare_digest(supplied, f"Bearer {settings.api_key}"):
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=401,
                     content={"detail": "A valid Bearer API key is required."},
                     headers={"WWW-Authenticate": "Bearer"},
                 )
-        response = await call_next(request)
+            else:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+
+        elapsed_ms = (perf_counter() - started) * 1000
+        app.state.metrics["requests"] += 1
+        app.state.metrics["total_duration_ms"] += elapsed_ms
+        if response.status_code >= 400:
+            app.state.metrics["errors"] += 1
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Request-Duration-Ms"] = f"{elapsed_ms:.2f}"
+        logger.info(
+            "request_complete method=%s path=%s status=%s duration_ms=%.2f",
+            request.method, request.url.path, response.status_code, elapsed_ms,
+        )
         return response
 
     @app.get("/api/v1/health", response_model=HealthResponse)
@@ -124,6 +141,20 @@ def create_app(
                 "api_key_required": bool(settings.api_key),
             },
         )
+
+    @app.get("/api/v1/metrics")
+    def metrics():
+        values = app.state.metrics
+        count = values["requests"]
+        return {
+            "requests": count,
+            "errors": values["errors"],
+            "error_rate": values["errors"] / count if count else 0.0,
+            "average_duration_ms": (
+                values["total_duration_ms"] / count if count else 0.0
+            ),
+            "scope": "process_local_counters",
+        }
 
     @app.post("/api/v1/documents", response_model=DocumentResponse,
               status_code=status.HTTP_201_CREATED)
