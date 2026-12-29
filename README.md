@@ -1,4 +1,4 @@
-# RAG Compass — Multimodal Document Intelligence
+# MultiModal Pre Query Retrieval Augmented Generation — Multimodal Document Intelligence
 
 **A local-first research assistant for querying PDF collections with retrieval, evidence tracing and optional model-generated answers.**
 
