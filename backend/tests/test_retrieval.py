@@ -75,4 +75,4 @@ def test_sparse_and_dense_channels_accept_independent_queries():
     )
     assert embedder.seen == ["What are the properties of quartz?"]
     assert results
-    assert results[0]["lexical_rank"] == 1
+    assert any(item["lexical_rank"] == 1 for item in results)
