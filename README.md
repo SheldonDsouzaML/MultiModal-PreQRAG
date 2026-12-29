@@ -88,6 +88,7 @@ A compatible vision endpoint can be configured with `VISION_MODEL` to generate f
 ## API
 
 - `GET /api/v1/health` — health and active capability flags.
+- `GET /api/v1/metrics` — process-local request counts, error rate and average latency.
 - `POST /api/v1/documents` — upload and index a PDF.
 - `GET /api/v1/documents` — list indexed documents.
 - `DELETE /api/v1/documents/{document_id}` — remove a document and its assets.
