@@ -1,11 +1,12 @@
 """FastAPI application factory with optional local security and multimodal models."""
 import hmac
 import logging
+import uuid
 from time import perf_counter
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -155,6 +156,80 @@ def create_app(
             ),
             "scope": "process_local_counters",
         }
+
+    async def run_ingestion_job(job_id: str, filename: str, source_path: str):
+        path = Path(source_path)
+        store.update_ingestion_job(
+            job_id, status="running", stage="starting", progress=0.01,
+            message="Preparing document ingestion.",
+        )
+
+        def report(stage: str, progress: float, total: int, completed: int, message: str):
+            store.update_ingestion_job(
+                job_id, status="running", stage=stage, progress=progress,
+                pages_total=total, pages_completed=completed, message=message,
+            )
+
+        try:
+            result = await run_in_threadpool(
+                document_service.ingest_pdf, filename, path, report
+            )
+            store.update_ingestion_job(
+                job_id, status="completed", stage="completed", progress=1.0,
+                pages_total=result["page_count"], pages_completed=result["page_count"],
+                message="Document indexed and added to your library.", result=result,
+            )
+        except Exception as exc:
+            logger.exception("Background document indexing failed for job %s", job_id)
+            store.update_ingestion_job(
+                job_id, status="failed", stage="failed",
+                message="Indexing failed. See the error details.",
+                error=str(exc)[:1000],
+            )
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app.post("/api/v1/documents/jobs", status_code=status.HTTP_202_ACCEPTED)
+    async def create_document_job(
+        background_tasks: BackgroundTasks, file: UploadFile = File(...)
+    ):
+        filename = Path(file.filename or "upload.pdf").name
+        if Path(filename).suffix.lower() != ".pdf":
+            raise HTTPException(status_code=415, detail="Only PDF uploads are supported.")
+        upload_limit = settings.max_upload_mb * 1024 * 1024
+        uploaded_bytes = 0
+        job_id = str(uuid.uuid4())
+        temporary_path = settings.upload_dir / f"{job_id}.pdf"
+        try:
+            with temporary_path.open("wb") as output:
+                while chunk := await file.read(1024 * 1024):
+                    uploaded_bytes += len(chunk)
+                    if uploaded_bytes > upload_limit:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"PDF exceeds the configured {settings.max_upload_mb} MB upload limit.",
+                        )
+                    output.write(chunk)
+            store.create_ingestion_job(job_id, filename, str(temporary_path))
+            background_tasks.add_task(run_ingestion_job, job_id, filename, str(temporary_path))
+            return {
+                "job_id": job_id, "filename": filename, "status": "queued",
+                "stage": "queued", "progress": 0, "message": "Upload received; indexing queued.",
+            }
+        except Exception:
+            temporary_path.unlink(missing_ok=True)
+            raise
+
+    @app.get("/api/v1/documents/jobs")
+    def list_document_jobs():
+        return {"jobs": store.list_ingestion_jobs(active_only=True)}
+
+    @app.get("/api/v1/documents/jobs/{job_id}")
+    def get_document_job(job_id: str):
+        job = store.get_ingestion_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Ingestion job not found.")
+        return job
 
     @app.post("/api/v1/documents", response_model=DocumentResponse,
               status_code=status.HTTP_201_CREATED)
