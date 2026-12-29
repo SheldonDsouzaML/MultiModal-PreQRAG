@@ -110,6 +110,7 @@ Run from `backend/` after indexing the benchmark corpus:
 ```bash
 pip install -e ".[local,dev]"
 python scripts/evaluate_research.py --dataset evaluation/queries.jsonl --top-k 5
+# Optional: pip install -e ".[rerank]" then add --reranker-model BAAI/bge-reranker-v2-m3
 ```
 
 For the multimodal arm, install the visual extra, ingest the corpus with visual retrieval enabled, then run:
@@ -117,6 +118,7 @@ For the multimodal arm, install the visual extra, ingest the corpus with visual 
 ```bash
 pip install -e ".[local,visual]"
 python scripts/evaluate_research.py --dataset evaluation/queries.jsonl --top-k 5 --visual
+# Optional reranking (install .[rerank] first): add --reranker-model BAAI/bge-reranker-v2-m3
 ```
 
 The report compares conventional hybrid retrieval, PreQRAG-style adaptive text retrieval and the multimodal arm using Recall@K, Precision@K, MRR, nDCG and latency. Relevant chunk IDs must be manually annotated. For publication-quality results, use multiple annotators, report inter-annotator agreement, freeze corpus/model versions and run repeated trials. Do not interpret a small or single-corpus score as general proof of improvement.
