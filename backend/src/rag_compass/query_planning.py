@@ -78,8 +78,6 @@ class AdaptiveQueryPlanner:
         lowered = " ".join(question.lower().split())
         if any(marker in lowered for marker in _MULTI_SCOPE_MARKERS):
             return "multi_document"
-        # Questions asking for several explicitly named aspects can require
-        # decomposition, but a generic conjunction is not sufficient by itself.
         if re.search(r"\b(compare|contrast|evaluate)\b", lowered):
             return "multi_document"
         if any(marker in lowered for marker in _SINGLE_SCOPE_MARKERS):
@@ -92,8 +90,6 @@ class AdaptiveQueryPlanner:
             if token not in _STOPWORDS and len(token) > 2
         ]
         sparse = " ".join(dict.fromkeys(terms)) or question
-        # Keep a fluent semantic query for dense retrieval; BM25 receives a
-        # compact, keyword-oriented version as in the paper.
         return sparse, question
 
     @staticmethod
@@ -108,8 +104,6 @@ class AdaptiveQueryPlanner:
             parts = re.split(pattern, normalized, maxsplit=1, flags=re.IGNORECASE)
             if len(parts) == 2 and all(len(part.strip()) >= 8 for part in parts):
                 return [part.strip(" ,?") + "?" for part in parts]
-        # A comparison between two named subjects can often be separated at
-        # "and"; only use this fallback when both sides have substantive text.
         parts = re.split(r"\s+and\s+", normalized, maxsplit=1, flags=re.IGNORECASE)
         if len(parts) == 2 and all(len(part.strip()) >= 10 for part in parts):
             return [part.strip(" ,?") + "?" for part in parts]
@@ -117,11 +111,12 @@ class AdaptiveQueryPlanner:
 
     @staticmethod
     def _clean(values: list[str]) -> list[str]:
-        return list(dict.fromkeys(
+        cleaned = (
             " ".join(value.split())
             for value in values
             if isinstance(value, str) and value.strip()
-        ))[:2]
+        )
+        return list(dict.fromkeys(cleaned))[:2]
 
     def plan(self, question: str, document_count: int = 0) -> QueryPlan:
         normalized = " ".join(question.split())
@@ -148,8 +143,6 @@ class AdaptiveQueryPlanner:
                         sparse_query, dense_query = rewrites[0], rewrites[1]
                         strategy = "preqrag_dual_rewrite"
                     elif len(rewrites) == 1:
-                        # A single provider rewrite is safer than fabricating a
-                        # second semantic variant; preserve original dense query.
                         sparse_query = rewrites[0]
                         strategy = "preqrag_partial_rewrite_fallback"
                 except Exception:
@@ -173,10 +166,12 @@ class AdaptiveQueryPlanner:
             sparse_query = dense_query = normalized
             complexity = "multi_hop"
 
-        reason = (
-            f"{scope} question classified before retrieval; "
-            f"{'two channel-specific rewrites' if scope == 'single_document' else 'bounded sub-question decomposition'}"
+        preprocessing = (
+            "two channel-specific rewrites"
+            if scope == "single_document"
+            else "bounded sub-question decomposition"
         )
+        reason = f"{scope} question classified before retrieval; {preprocessing}"
         return QueryPlan(
             scope=scope,
             complexity=complexity,
