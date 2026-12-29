@@ -261,7 +261,10 @@ def extract_multimodal_pdf(
                     if progress_callback:
                         progress_callback(
                             "tables", page_index, document.page_count,
-                            f"Checked tables on candidate page {page_index} of {document.page_count}.",
+                            (
+                                f"Checked tables on candidate page {page_index} "
+                                f"of {document.page_count}."
+                            ),
                         )
         if not elements:
             raise ValueError(
