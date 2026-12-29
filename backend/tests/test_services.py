@@ -9,7 +9,10 @@ def test_document_service_indexes_page_aware_chunks(tmp_path, monkeypatch, test_
         "rag_compass.services.extract_multimodal_pdf",
         lambda data, asset_dir, max_pages, vision: (2, [
             EvidenceElement(
-                "The first page describes gradient descent and optimization.", 1, "text", {}
+                "The first page describes gradient descent and optimization.", 1, "text",
+                {"structure": [
+                    {"element_id": "p1-e0", "element_type": "paragraph", "reading_order": 0}
+                ]},
             ),
             EvidenceElement(
                 "The second page describes evaluation metrics and results.", 2, "text", {}
@@ -25,6 +28,8 @@ def test_document_service_indexes_page_aware_chunks(tmp_path, monkeypatch, test_
     chunks = store.get_chunks([result["document_id"]])
     assert {chunk["page_number"] for chunk in chunks} == {1, 2}
     assert all(chunk["embedding"] for chunk in chunks)
+    page_one = next(chunk for chunk in chunks if chunk["page_number"] == 1)
+    assert page_one["metadata"]["page_structure"][0]["element_id"] == "p1-e0"
 
 
 class EvidenceOnlyGenerator:
