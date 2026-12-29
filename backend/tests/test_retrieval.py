@@ -65,11 +65,12 @@ def test_sparse_and_dense_channels_accept_independent_queries():
     chunks = [
         make_chunk("c1", "quartz crystal structure and mineral properties"),
         make_chunk("c2", "neural network gradient optimization"),
+        make_chunk("c3", "astronomy telescope observations"),
     ]
     results, _ = HybridRetriever(embedder).search(
         "original question",
         chunks,
-        top_k=2,
+        top_k=3,
         lexical_query="quartz crystal mineral",
         dense_query="What are the properties of quartz?",
     )
