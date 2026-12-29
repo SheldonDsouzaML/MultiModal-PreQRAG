@@ -67,3 +67,28 @@ def test_query_service_returns_inspectable_adaptive_plan(tmp_path):
     assert trace["retrieval_calls"] >= 2
     assert response["evidence"]
     assert trace["fusion"] == "reciprocal_rank_fusion"
+
+def test_document_service_persists_native_visual_vectors(tmp_path, monkeypatch, test_settings):
+    image_path = test_settings.asset_dir / "figure.png"
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+    image_path.write_bytes(b"fake image bytes")
+    monkeypatch.setattr(
+        "rag_compass.services.extract_multimodal_pdf",
+        lambda data, asset_dir, max_pages, vision: (1, [
+            EvidenceElement("Page text describes an experiment.", 1, "text", {}),
+            EvidenceElement(
+                "Figure 1. Experiment results.", 1, "image",
+                {"element_id": "p1-figure1", "related_caption_ids": ["p1-e2"]},
+                "figure.png",
+            ),
+        ]),
+    )
+    from rag_compass.visual_embeddings import FakeVisualEmbedder
+
+    store = SQLiteStore(tmp_path / "visual-service.sqlite3")
+    service = DocumentService(test_settings, store, FakeEmbedder(), FakeVisualEmbedder())
+    result = service.ingest_pdf("visual-paper.pdf", b"test pdf bytes")
+    chunks = store.get_chunks([result["document_id"]])
+    figure = next(item for item in chunks if item["modality"] == "image")
+    assert len(figure["visual_embedding"]) == 32
+    assert result["native_visual_vectors"] == 1
