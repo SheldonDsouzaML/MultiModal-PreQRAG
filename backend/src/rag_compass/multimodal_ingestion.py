@@ -119,13 +119,13 @@ def extract_multimodal_pdf(
             raw_blocks = [
                 {"text": block[4], "bbox": block[:4]} for block in text_blocks
             ]
-            page_text = _clean("\\n".join(block[4] for block in text_blocks))
+            page_text = _clean("\n".join(block[4] for block in text_blocks))
             structure = build_page_structure(raw_blocks, page_index)
             structures_by_page[page_index] = structure
-            if re.search(r"\\btable\\s+\\d+\\b", page_text, re.IGNORECASE):
+            if re.search(r"\btable\s+\d+\b", page_text, re.IGNORECASE):
                 table_candidate_pages.add(page_index)
             if re.search(
-                r"\\b(fig(?:ure)?|chart|plot|diagram|architecture|pipeline)\\b",
+                r"\b(fig(?:ure)?|chart|plot|diagram|architecture|pipeline)\b",
                 page_text, re.IGNORECASE,
             ):
                 visual_candidate_pages.add(page_index)
@@ -244,7 +244,7 @@ def extract_multimodal_pdf(
                                         ),
                                     )
                             elements.append(EvidenceElement(
-                                f"Table {table_index} on page {page_index}:\\n{table_text}",
+                                f"Table {table_index} on page {page_index}:\n{table_text}",
                                 page_index, "table",
                                 {
                                     "table_index": table_index,
