@@ -214,7 +214,8 @@ def create_app(
                     if uploaded_bytes > upload_limit:
                         raise HTTPException(
                             status_code=413,
-                            detail=(\n                                f"PDF exceeds the configured {settings.max_upload_mb} MB "
+                            detail=(
+                                f"PDF exceeds the configured {settings.max_upload_mb} MB "
                                 "upload limit."
                             ),
                         )
