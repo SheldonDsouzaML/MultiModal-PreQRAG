@@ -1,4 +1,4 @@
-"""Hybrid BM25 and dense cosine retrieval with rank fusion."""
+"""Hybrid BM25 and dense cosine retrieval with reciprocal-rank fusion."""
 
 import re
 from collections.abc import Sequence
@@ -26,6 +26,8 @@ def reciprocal_rank_fusion(
 
 
 class HybridRetriever:
+    """Run sparse and dense retrieval with independently optimized query strings."""
+
     def __init__(self, embedder: Embedder, rrf_k: int = 60) -> None:
         self.embedder = embedder
         self.rrf_k = rrf_k
@@ -36,17 +38,23 @@ class HybridRetriever:
         chunks: list[dict],
         top_k: int = 5,
         candidate_limit: int = 100,
+        *,
+        lexical_query: str | None = None,
+        dense_query: str | None = None,
     ) -> tuple[list[dict], dict[str, int | float]]:
         if not chunks:
             return [], {"lexical_candidates": 0, "dense_candidates": 0}
         if candidate_limit < 1:
             raise ValueError("candidate_limit must be at least one")
 
-        # Score the full corpus, then cap each ranked candidate list. Slicing the
-        # corpus before scoring would systematically ignore later-indexed documents.
+        sparse_text = lexical_query or question
+        semantic_text = dense_query or question
+
+        # Score the full corpus before capping candidate lists. Truncating the
+        # corpus before scoring would systematically ignore later documents.
         tokenized = [tokenize(item["text"]) for item in chunks]
         bm25 = BM25Okapi(tokenized)
-        lexical_scores = bm25.get_scores(tokenize(question))
+        lexical_scores = bm25.get_scores(tokenize(sparse_text))
         lexical_order = np.argsort(lexical_scores)[::-1]
         lexical_ids = [
             chunks[int(index)]["chunk_id"]
@@ -54,7 +62,7 @@ class HybridRetriever:
             if lexical_scores[index] > 0
         ][:candidate_limit]
 
-        query_vector = self.embedder.embed([question])[0]
+        query_vector = self.embedder.embed([semantic_text])[0]
         stored_vectors = np.asarray([item["embedding"] for item in chunks], dtype=np.float32)
         if stored_vectors.ndim != 2 or stored_vectors.shape[1] != query_vector.shape[0]:
             raise ValueError("Stored and query embedding dimensions do not match.")
