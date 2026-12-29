@@ -214,7 +214,9 @@ def create_app(
                     if uploaded_bytes > upload_limit:
                         raise HTTPException(
                             status_code=413,
-                            detail=f"PDF exceeds the configured {settings.max_upload_mb} MB upload limit.",
+                            detail=(\n                                f"PDF exceeds the configured {settings.max_upload_mb} MB "
+                                "upload limit."
+                            ),
                         )
                     output.write(chunk)
             store.create_ingestion_job(job_id, filename, str(temporary_path))
