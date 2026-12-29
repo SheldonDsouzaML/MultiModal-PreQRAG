@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 from pathlib import Path
+from collections.abc import Callable
 import re
 import uuid
 import fitz
@@ -87,6 +88,7 @@ def _ocr_image(image_bytes: bytes) -> str:
 def extract_multimodal_pdf(
     data: bytes | Path, asset_dir: Path, max_pages: int = 0,
     vision_describer: VisionDescriber | None = None,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
 ) -> tuple[int, list[EvidenceElement]]:
     """Extract page text, table structures and embedded images from a PDF."""
     if not data:
@@ -190,6 +192,9 @@ def extract_multimodal_pdf(
                      "description": description, "ocr_text": ocr_text},
                     asset_name,
                 ))
+            if progress_callback:
+                progress_callback("extracting", page_index, document.page_count,
+                                  f"Extracted page {page_index} of {document.page_count}.")
         with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
             for page_index, page in enumerate(pdf.pages, start=1):
                 structure = structures_by_page.get(page_index, [])
@@ -230,6 +235,9 @@ def extract_multimodal_pdf(
                                 ),
                             },
                         ))
+                if progress_callback:
+                    progress_callback("tables", page_index, len(pdf.pages),
+                                      f"Checked tables on page {page_index} of {len(pdf.pages)}.")
         if not elements:
             raise ValueError(
                 "No extractable text, tables or figures were found in this PDF."
