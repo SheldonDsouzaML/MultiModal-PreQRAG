@@ -208,14 +208,20 @@ class QueryService:
                 "claims could be verified against the retrieved evidence. Please inspect "
                 "the source passages below."
             )
-        elif verification["unsupported_claims"] and verification["verification_mode"] == "nli_cross_encoder":
+        elif (
+            verification["unsupported_claims"]
+            and verification["verification_mode"] == "nli_cross_encoder"
+        ):
             answer = (
                 "Evidence check warning: some claims were unsupported or contradicted. "
                 "Treat the answer as provisional and inspect the claim-level verification."
                 + "\n\n" + answer
             )
         if sufficiency == "partial":
-            answer = "The retrieved evidence may be incomplete for this multi-document question. " + answer
+            answer = (
+                "The retrieved evidence may be incomplete for this multi-document question. "
+                + answer
+            )
 
         evidence = [{
             "chunk_id": item["chunk_id"], "document_id": item["document_id"],
@@ -234,7 +240,9 @@ class QueryService:
                 "retrieval_calls": len(plan.retrieval_pairs) if chunks else 0,
                 "lexical_candidates": lexical_total, "dense_candidates": dense_total,
                 "visual_retrieval_calls": visual_calls,
-                "native_visual_indexed": sum(item.get("visual_embedding") is not None for item in image_chunks),
+                "native_visual_indexed": sum(
+                    item.get("visual_embedding") is not None for item in image_chunks
+                ),
                 "modalities_retrieved": ",".join(sorted({item["modality"] for item in results})),
                 "evidence_sufficiency": sufficiency,
                 "evidence_sufficiency_reason": sufficiency_reason,
