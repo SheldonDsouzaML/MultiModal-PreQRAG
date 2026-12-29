@@ -1,4 +1,5 @@
 """FastAPI application factory with optional local security and multimodal models."""
+import asyncio
 import hmac
 import logging
 import uuid
@@ -157,7 +158,13 @@ def create_app(
             "scope": "process_local_counters",
         }
 
+    ingestion_semaphore = asyncio.Semaphore(1)
+
     async def run_ingestion_job(job_id: str, filename: str, source_path: str):
+        async with ingestion_semaphore:
+            await process_ingestion_job(job_id, filename, source_path)
+
+    async def process_ingestion_job(job_id: str, filename: str, source_path: str):
         path = Path(source_path)
         store.update_ingestion_job(
             job_id, status="running", stage="starting", progress=0.01,
