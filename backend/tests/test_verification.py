@@ -38,3 +38,19 @@ def test_claim_verifier_flags_uncited_claims_without_nli():
     assert result["claims"][0]["status"] == "uncited"
     assert result["verification_mode"] == "citation_integrity_only"
     assert result["abstained"] is True
+
+
+def test_claim_verifier_surfaces_conflict_in_uncited_retrieved_passage():
+    cited_id = "12345678-abcd-1234-abcd-123456789012"
+    evidence = [
+        {"chunk_id": cited_id, "text": "This passage supports the stated improvement."},
+        {"chunk_id": "87654321-abcd-1234-abcd-123456789012",
+         "text": "This passage contradicts the claim."},
+    ]
+    answer = f"The model improves recall substantially [{cited_id}]."
+    result = ClaimVerifier(FakeNLI()).verify(answer, evidence)
+    assert result["claims"][0]["status"] == "conflicting_evidence"
+    assert result["claims"][0]["conflicting_chunk_ids"] == [
+        "87654321-abcd-1234-abcd-123456789012"
+    ]
+    assert result["abstained"] is True
