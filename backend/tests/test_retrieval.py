@@ -21,16 +21,12 @@ def test_rrf_combines_ranked_lists():
 
 def test_hybrid_retrieval_returns_grounded_chunks():
     chunks = [
-        make_chunk(
-            "c1",
-            "Gradient descent updates model parameters using gradients.",
-        ),
-        make_chunk(
-            "c2",
-            "Convolutional neural networks use convolutional filters.",
-        ),
+        make_chunk("c1", "Gradient descent updates model parameters using gradients."),
+        make_chunk("c2", "Convolutional neural networks use convolutional filters."),
     ]
-    results, stats = HybridRetriever(FakeEmbedder()).search("gradient descent", chunks, top_k=1)
+    results, stats = HybridRetriever(FakeEmbedder()).search(
+        "gradient descent", chunks, top_k=1
+    )
     assert results[0]["chunk_id"] == "c1"
     assert results[0]["page_number"] == 1
     assert stats["dense_candidates"] == 2
@@ -43,10 +39,7 @@ def test_candidate_limit_ranks_the_whole_corpus_not_only_first_chunks():
         make_chunk("c3", "quartz is a crystalline mineral"),
     ]
     results, stats = HybridRetriever(FakeEmbedder()).search(
-        "quartz",
-        chunks,
-        top_k=1,
-        candidate_limit=1,
+        "quartz", chunks, top_k=1, candidate_limit=1
     )
     assert results[0]["chunk_id"] == "c3"
     assert stats["lexical_candidates"] == 1
@@ -57,3 +50,29 @@ def test_empty_retrieval_is_safe():
     results, stats = HybridRetriever(FakeEmbedder()).search("question", [], top_k=3)
     assert results == []
     assert stats["lexical_candidates"] == 0
+
+
+def test_sparse_and_dense_channels_accept_independent_queries():
+    class RecordingEmbedder(FakeEmbedder):
+        def __init__(self):
+            self.seen = []
+
+        def embed(self, texts):
+            self.seen.extend(texts)
+            return super().embed(texts)
+
+    embedder = RecordingEmbedder()
+    chunks = [
+        make_chunk("c1", "quartz crystal structure and mineral properties"),
+        make_chunk("c2", "neural network gradient optimization"),
+    ]
+    results, _ = HybridRetriever(embedder).search(
+        "original question",
+        chunks,
+        top_k=2,
+        lexical_query="quartz crystal mineral",
+        dense_query="What are the properties of quartz?",
+    )
+    assert embedder.seen == ["What are the properties of quartz?"]
+    assert results
+    assert results[0]["lexical_rank"] == 1
