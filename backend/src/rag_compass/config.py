@@ -22,9 +22,13 @@ class Settings(BaseSettings):
     openai_compatible_api_key: str = ""
     generation_model: str = ""
     vision_model: str = ""
-    # Optional BGE-style cross encoder. Leave empty to run the reproducible
-    # retrieval baseline without downloading a second model.
     reranker_model: str = ""
+    visual_retrieval_enabled: bool = False
+    visual_model_name: str = "ViT-B-32"
+    visual_pretrained: str = "laion2b_s34b_b79k"
+    verification_model: str = ""
+    api_key: str = ""
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173"
     max_upload_mb: int = 1024
     max_pdf_pages: int = 0
     chunk_size: int = 900
@@ -40,6 +44,10 @@ class Settings(BaseSettings):
     @property
     def asset_dir(self) -> Path:
         return self.data_dir / "assets"
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [value.strip() for value in self.cors_origins.split(",") if value.strip()]
 
 
 @lru_cache
