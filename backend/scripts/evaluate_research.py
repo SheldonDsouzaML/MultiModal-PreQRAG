@@ -79,6 +79,7 @@ def main():
         timings["preqrag_text"].append(perf_counter() - started)
         arms["preqrag_text"].append(retrieval_metrics(text_ids, gold, args.top_k))
 
+        started = perf_counter()
         multimodal_ids = list(text_ids)
         if visual:
             visual_lists = []
