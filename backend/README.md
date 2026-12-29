@@ -68,7 +68,7 @@ From the repository root:
 
     docker compose up --build
 
-Open the UI at http://localhost:3000 and API docs at http://localhost:8000/docs. Compose defaults to evidence-only generation, no vision model, and no reranker. Set provider environment variables to enable query preprocessing/generation, figure descriptions, and cross-encoder reranking.
+Open the UI at http://localhost:3000 and API docs at http://localhost:8000/docs. Compose defaults to evidence-only generation, no vision model, and no reranker. To build the optional reranker into the backend image, set `INSTALL_RERANKER=true` and `RERANKER_MODEL=BAAI/bge-reranker-v2-m3` in `.env`, then rebuild with `docker compose up --build`. Set provider environment variables to enable query preprocessing/generation and figure descriptions.
 
 ## Evaluation and limitations
 
