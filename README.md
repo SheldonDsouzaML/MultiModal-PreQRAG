@@ -2,7 +2,7 @@
 
 **A local-first research assistant for querying PDF collections with retrieval, evidence tracing and optional model-generated answers.**
 
-RAG Compass combines document ingestion, retrieval planning and source-linked evidence in a web application. The project explores how adaptive query preprocessing can improve the retrieval workflow while keeping the original question and retrieved evidence visible.
+MultiModal PreQRAG combines document ingestion, retrieval planning and source-linked evidence in a web application. The project explores how adaptive query preprocessing can improve the retrieval workflow while keeping the original question and retrieved evidence visible.
 
 > **Research note:** This implementation is inspired by PreQRAG; it is not a reproduction of the complete research system. No retrieval-quality improvement is claimed without a controlled, labelled evaluation.
 
