@@ -201,7 +201,10 @@ def extract_multimodal_pdf(
                 # Detect tables once per page. Calling page.extract_tables() here
                 # would run pdfplumber's table detection a second time after
                 # find_tables(), which is especially expensive on long PDFs.
-                found_tables = page.find_tables()
+                # pdfplumber's default line-based table strategy cannot discover a
+                # ruled table without enough geometric edges. Avoid invoking its
+                # expensive detector on prose-only pages.
+                found_tables = page.find_tables() if len(page.edges) >= 4 else []
                 for table_index, table_finder in enumerate(found_tables, start=1):
                     table = table_finder.extract()
                     table_text = _table_to_text(table)
