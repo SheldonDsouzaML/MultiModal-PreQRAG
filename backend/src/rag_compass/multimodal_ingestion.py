@@ -190,13 +190,41 @@ def extract_multimodal_pdf(
                 ))
         with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
             for page_index, page in enumerate(pdf.pages, start=1):
+                found_tables = page.find_tables()
                 for table_index, table in enumerate(page.extract_tables() or [], start=1):
                     table_text = _table_to_text(table)
                     if table_text:
+                        table_bbox = (
+                            list(found_tables[table_index - 1].bbox)
+                            if table_index <= len(found_tables) else None
+                        )
+                        nearest_caption = None
+                        if table_bbox:
+                            candidates = [
+                                node for node in structure
+                                if node["element_type"] == "caption"
+                            ]
+                            if candidates:
+                                nearest_caption = min(
+                                    candidates,
+                                    key=lambda node: abs(
+                                        (node["bbox"][1] + node["bbox"][3]) / 2
+                                        - (table_bbox[1] + table_bbox[3]) / 2
+                                    ),
+                                )
                         elements.append(EvidenceElement(
                             f"Table {table_index} on page {page_index}:\n{table_text}",
                             page_index, "table",
-                            {"table_index": table_index, "rows": len(table)},
+                            {
+                                "table_index": table_index,
+                                "rows": len(table),
+                                "bbox": table_bbox,
+                                "element_id": f"p{page_index}-table{table_index}",
+                                "related_caption_ids": (
+                                    [nearest_caption["element_id"]]
+                                    if nearest_caption else []
+                                ),
+                            },
                         ))
         if not elements:
             raise ValueError(
