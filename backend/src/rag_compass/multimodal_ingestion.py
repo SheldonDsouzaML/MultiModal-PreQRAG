@@ -193,14 +193,15 @@ def extract_multimodal_pdf(
         with pdfplumber.open(str(data) if isinstance(data, Path) else BytesIO(data)) as pdf:
             for page_index, page in enumerate(pdf.pages, start=1):
                 structure = structures_by_page.get(page_index, [])
+                # Detect tables once per page. Calling page.extract_tables() here
+                # would run pdfplumber's table detection a second time after
+                # find_tables(), which is especially expensive on long PDFs.
                 found_tables = page.find_tables()
-                for table_index, table in enumerate(page.extract_tables() or [], start=1):
+                for table_index, table_finder in enumerate(found_tables, start=1):
+                    table = table_finder.extract()
                     table_text = _table_to_text(table)
                     if table_text:
-                        table_bbox = (
-                            list(found_tables[table_index - 1].bbox)
-                            if table_index <= len(found_tables) else None
-                        )
+                        table_bbox = list(table_finder.bbox)
                         nearest_caption = None
                         if table_bbox:
                             candidates = [
