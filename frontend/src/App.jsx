@@ -26,6 +26,26 @@ function Metric({ icon: Icon, label, value: metricValue, tone = "" }) {
 function Status({ children, tone = "neutral" }) {
   return <span className={"status status-" + tone}><i/>{children}</span>;
 }
+function AssetImage({ src, alt, apiKey, className }) {
+  const [objectUrl, setObjectUrl] = useState("");
+  useEffect(() => {
+    let active = true;
+    let generatedUrl = "";
+    const headers = apiKey ? { Authorization: "Bearer " + apiKey } : {};
+    fetch(src, { headers }).then((response) => {
+      if (!response.ok) throw new Error("Asset unavailable");
+      return response.blob();
+    }).then((blob) => {
+      generatedUrl = URL.createObjectURL(blob);
+      if (active) setObjectUrl(generatedUrl);
+    }).catch(() => { if (active) setObjectUrl(""); });
+    return () => {
+      active = false;
+      if (generatedUrl) URL.revokeObjectURL(generatedUrl);
+    };
+  }, [src, apiKey]);
+  return objectUrl ? <img className={className} src={objectUrl} alt={alt}/> : null;
+}
 
 export default function App() {
   const [docs, setDocs] = useState([]);
@@ -212,7 +232,7 @@ export default function App() {
               <div className="evidence-heading"><div><h3>Evidence retrieved</h3><small>Open a passage to inspect its full context and source metadata.</small></div><span>{result.evidence.length} SOURCES</span></div>
               <div className="evidence-grid">{result.evidence.map((item) => <button className="evidence-card" key={item.chunk_id} onClick={() => setActive(item)}>
                 <div className="evidence-meta"><span className="modality-icon">{item.modality === "image" ? <FileImage size={14}/> : item.modality === "table" ? <Layers3 size={14}/> : <FileText size={14}/>}</span><b>{item.filename}</b><span className="page-pill">PAGE {item.page_number}</span></div>
-                {item.asset_url && <img className="evidence-image" src={item.asset_url} alt={"Visual evidence from " + item.filename + ", page " + item.page_number}/>}
+                {item.asset_url && <AssetImage className="evidence-image" src={item.asset_url} apiKey={apiKey} alt={"Visual evidence from " + item.filename + ", page " + item.page_number}/>}
                 <p>{item.text}</p><div className="evidence-bottom"><span>Score {Number(item.score).toFixed(4)}</span><span>Inspect source <ArrowRight size={13}/></span></div>
               </button>)}</div>
 
@@ -258,7 +278,7 @@ export default function App() {
     {active && <div className="modal-backdrop" onClick={() => setActive(null)}><section className="source-modal" onClick={(e) => e.stopPropagation()}>
       <button className="modal-close icon-button" onClick={() => setActive(null)}><X size={18}/></button>
       <div className="eyebrow">— SOURCE EVIDENCE</div><h2>{active.filename}</h2><div className="source-meta"><span>PAGE {active.page_number}</span><span>{active.modality}</span><span>Chunk {active.chunk_id.slice(0, 8)}</span></div>
-      {active.asset_url && <img className="modal-image" src={active.asset_url} alt="Extracted document figure"/>}
+      {active.asset_url && <AssetImage className="modal-image" src={active.asset_url} apiKey={apiKey} alt="Extracted document figure"/>}
       <p>{active.text}</p>
       <details><summary>Extraction metadata</summary><pre>{JSON.stringify(active.metadata, null, 2)}</pre></details>
     </section></div>}
