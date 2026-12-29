@@ -1,25 +1,24 @@
-"""FastAPI application factory."""
-
+"""FastAPI application factory with optional local security and multimodal models."""
+import hmac
 import logging
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from rag_compass import __version__
 from rag_compass.config import Settings, get_settings
 from rag_compass.embeddings import Embedder, FastEmbedder
-from rag_compass.generation import (
-    EvidenceOnlyGenerator,
-    OllamaGenerator,
-    OpenAICompatibleGenerator,
-)
+from rag_compass.generation import EvidenceOnlyGenerator, OllamaGenerator, OpenAICompatibleGenerator
 from rag_compass.reranking import CrossEncoderReranker
 from rag_compass.schemas import DocumentResponse, HealthResponse, QueryRequest, QueryResponse
 from rag_compass.services import DocumentService, QueryService
 from rag_compass.storage import SQLiteStore
+from rag_compass.verification import ClaimVerifier, CrossEncoderNLIScorer
+from rag_compass.visual_embeddings import OpenCLIPEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +41,8 @@ def create_app(
     store: SQLiteStore | None = None,
     embedder: Embedder | None = None,
     generator=None,
+    visual_embedder=None,
+    verifier=None,
 ) -> FastAPI:
     settings = settings or get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
@@ -50,39 +51,69 @@ def create_app(
     store = store or SQLiteStore(settings.database_path)
     embedder = embedder or FastEmbedder(settings.embedding_model)
     generator = generator or build_generator(settings)
-    reranker = (
-        CrossEncoderReranker(settings.reranker_model)
-        if settings.reranker_model.strip()
-        else None
-    )
-    document_service = DocumentService(settings, store, embedder)
+    reranker = CrossEncoderReranker(settings.reranker_model) if settings.reranker_model.strip() else None
+    if visual_embedder is None and settings.visual_retrieval_enabled:
+        visual_embedder = OpenCLIPEmbedder(settings.visual_model_name, settings.visual_pretrained)
+    if verifier is None:
+        scorer = CrossEncoderNLIScorer(settings.verification_model) if settings.verification_model else None
+        verifier = ClaimVerifier(scorer)
+
+    document_service = DocumentService(settings, store, embedder, visual_embedder)
     query_service = QueryService(
-        store,
-        embedder,
-        generator,
+        store, embedder, generator,
         default_top_k=settings.retrieval_top_k,
         candidate_limit=settings.max_retrieval_candidates,
         reranker=reranker,
+        visual_embedder=visual_embedder,
+        verifier=verifier,
     )
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
-        description=(
-            "PreQRAG-inspired question preprocessing, hybrid retrieval, optional "
-            "cross-encoder reranking, and page-linked multimodal document evidence."
-        ),
+        description="PreQRAG-inspired adaptive retrieval, native visual search, and claim-level evidence verification.",
     )
     app.state.store = store
+    app.state.visual_retrieval_enabled = visual_embedder is not None
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    @app.middleware("http")
+    async def optional_api_key_auth(request: Request, call_next):
+        # Health remains open for container orchestration. Set API_KEY before
+        # exposing the service outside a trusted local machine.
+        if settings.api_key and request.url.path != "/api/v1/health":
+            supplied = request.headers.get("authorization", "")
+            if not hmac.compare_digest(supplied, f"Bearer {settings.api_key}"):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "A valid Bearer API key is required."},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.get("/api/v1/health", response_model=HealthResponse)
     def health():
-        return HealthResponse(status="ok", service=settings.app_name, version=__version__)
+        return HealthResponse(
+            status="ok", service=settings.app_name, version=__version__,
+            capabilities={
+                "native_visual_retrieval": visual_embedder is not None,
+                "claim_verification": verifier.scorer is not None,
+                "cross_encoder_reranking": reranker is not None,
+                "api_key_required": bool(settings.api_key),
+            },
+        )
 
-    @app.post(
-        "/api/v1/documents",
-        response_model=DocumentResponse,
-        status_code=status.HTTP_201_CREATED,
-    )
+    @app.post("/api/v1/documents", response_model=DocumentResponse,
+              status_code=status.HTTP_201_CREATED)
     async def upload_document(file: UploadFile = File(...)):
         filename = Path(file.filename or "upload.pdf").name
         if Path(filename).suffix.lower() != ".pdf":
@@ -92,11 +123,8 @@ def create_app(
         temporary_path: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
-                mode="wb",
-                suffix=".pdf",
-                prefix="upload-",
-                dir=settings.upload_dir,
-                delete=False,
+                mode="wb", suffix=".pdf", prefix="upload-",
+                dir=settings.upload_dir, delete=False,
             ) as temporary_file:
                 temporary_path = Path(temporary_file.name)
                 while chunk := await file.read(1024 * 1024):
@@ -104,15 +132,10 @@ def create_app(
                     if uploaded_bytes > upload_limit:
                         raise HTTPException(
                             status_code=413,
-                            detail=(
-                                f"PDF exceeds the configured "
-                                f"{settings.max_upload_mb} MB upload limit."
-                            ),
+                            detail=f"PDF exceeds the configured {settings.max_upload_mb} MB upload limit.",
                         )
                     temporary_file.write(chunk)
-            result = await run_in_threadpool(
-                document_service.ingest_pdf, filename, temporary_path
-            )
+            result = await run_in_threadpool(document_service.ingest_pdf, filename, temporary_path)
             return DocumentResponse(**result)
         except HTTPException:
             raise
