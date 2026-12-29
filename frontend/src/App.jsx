@@ -72,11 +72,11 @@ export default function App() {
     try { setHealth(await api("/api/v1/health")); }
     catch { setHealth({ status: "offline", capabilities: {} }); }
   };
+  useEffect(() => { refreshHealth(); }, []);
   useEffect(() => {
+    setError("");
     refresh().catch((e) => setError(e.message));
-    refreshHealth();
-  }, []);
-  useEffect(() => { refresh().catch((e) => setError(e.message)); }, [apiKey]);
+  }, [apiKey]);
 
   const capabilities = health?.capabilities || {};
   const selectedCount = selected.length;
