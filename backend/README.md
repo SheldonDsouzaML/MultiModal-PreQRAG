@@ -87,7 +87,9 @@ From `backend/`:
 
 ```bash
 python scripts/evaluate_research.py --dataset evaluation/queries.jsonl --top-k 5
+# Optional: pip install -e ".[rerank]" then add --reranker-model BAAI/bge-reranker-v2-m3
 python scripts/evaluate_research.py --dataset evaluation/queries.jsonl --top-k 5 --visual
+# Optional reranking (install .[rerank] first): add --reranker-model BAAI/bge-reranker-v2-m3
 ```
 
 The benchmark compares conventional hybrid retrieval, adaptive PreQRAG-style text retrieval and multimodal retrieval. Records require manually judged `relevant_chunk_ids`; optional fields include `document_ids`, `gold_scope` and `gold_complexity`. Report Recall@K, Precision@K, MRR, nDCG and latency. For fair research comparisons, freeze corpus, chunking, embedding models and top-k; label enough diverse queries; use independent annotators; report agreement and per-query failures. The script's output is a local experiment, not a universal performance claim.
