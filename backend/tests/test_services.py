@@ -27,6 +27,41 @@ def test_document_service_indexes_page_aware_chunks(tmp_path, monkeypatch, test_
     assert all(chunk["embedding"] for chunk in chunks)
 
 
+def test_document_service_embeds_and_persists_in_bounded_batches(
+    tmp_path, monkeypatch, test_settings
+):
+    class TrackingEmbedder:
+        def __init__(self):
+            self.batch_sizes = []
+            self.delegate = FakeEmbedder()
+
+        def embed(self, texts):
+            self.batch_sizes.append(len(texts))
+            return self.delegate.embed(texts)
+
+    monkeypatch.setattr(
+        "rag_compass.services.extract_multimodal_pdf",
+        lambda data, asset_dir, max_pages, vision: (1, [
+            EvidenceElement("one two three four five six seven eight", 1, "text", {}),
+            EvidenceElement("A table of measured results", 1, "table", {"rows": 2}),
+            EvidenceElement("A figure showing a trend", 1, "image", {}, "figure.png"),
+        ]),
+    )
+    test_settings.chunk_size = 2
+    test_settings.chunk_overlap = 0
+    test_settings.embedding_batch_size = 2
+    embedder = TrackingEmbedder()
+    store = SQLiteStore(tmp_path / "batched.sqlite3")
+    result = DocumentService(test_settings, store, embedder).ingest_pdf(
+        "batched.pdf", b"test"
+    )
+
+    assert embedder.batch_sizes == [2, 2, 2]
+    assert result["chunk_count"] == 6
+    assert result["modality_counts"] == {"text": 4, "table": 1, "image": 1}
+    assert len(store.get_chunks([result["document_id"]])) == 6
+
+
 class EvidenceOnlyGenerator:
     def generate(self, question, evidence):
         return "Evidence retrieved."
