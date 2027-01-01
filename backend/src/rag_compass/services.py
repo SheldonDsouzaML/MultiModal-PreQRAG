@@ -1,7 +1,9 @@
 """Application services for multimodal ingestion and evidence retrieval."""
+from itertools import islice
 import uuid
 from pathlib import Path
-from rag_compass.chunking import chunk_pages
+
+from rag_compass.chunking import iter_chunk_pages
 from rag_compass.config import Settings
 from rag_compass.embeddings import Embedder
 from rag_compass.evidence import assess_evidence_sufficiency, validate_citation_references
@@ -24,45 +26,80 @@ class DocumentService:
         page_count, elements = extract_multimodal_pdf(
             data, self.settings.asset_dir, self.settings.max_pdf_pages, self.vision
         )
-        pages = [(e.page_number, e.text) for e in elements if e.modality == "text"]
-        chunks = chunk_pages(
-            pages, chunk_size=self.settings.chunk_size, overlap=self.settings.chunk_overlap
+        text_pages = (
+            (element.page_number, element.text)
+            for element in elements if element.modality == "text"
         )
-        prepared = [{
-            "text": c.text, "page_number": c.page_number, "modality": "text",
-            "metadata": {"chunk_index": c.chunk_index}, "asset_path": None,
-        } for c in chunks]
-        prepared.extend({
-            "text": e.text, "page_number": e.page_number, "modality": e.modality,
-            "metadata": e.metadata, "asset_path": e.asset_path,
-        } for e in elements if e.modality in {"table", "image"})
-        if not prepared:
-            raise ValueError("No searchable evidence was extracted from the PDF.")
-        # Bound peak embedding-model memory instead of encoding every chunk in one call.
         batch_size = max(1, self.settings.embedding_batch_size)
-        vector_batches = []
-        for start in range(0, len(prepared), batch_size):
-            batch_texts = [item["text"] for item in prepared[start:start + batch_size]]
-            batch_vectors = self.embedder.embed(batch_texts)
-            if len(batch_vectors) != len(batch_texts):
-                raise RuntimeError("Embedding provider returned an unexpected number of vectors.")
-            vector_batches.extend(batch_vectors)
-        vectors = vector_batches
+
+        def prepared_items():
+            for chunk in iter_chunk_pages(
+                text_pages, self.settings.chunk_size, self.settings.chunk_overlap
+            ):
+                yield {
+                    "text": chunk.text,
+                    "page_number": chunk.page_number,
+                    "modality": "text",
+                    "metadata": {"chunk_index": chunk.chunk_index},
+                    "asset_path": None,
+                }
+            for element in elements:
+                if element.modality in {"table", "image"}:
+                    yield {
+                        "text": element.text,
+                        "page_number": element.page_number,
+                        "modality": element.modality,
+                        "metadata": element.metadata,
+                        "asset_path": element.asset_path,
+                    }
+
+        def embedded_items():
+            prepared = iter(prepared_items())
+            chunk_index = 0
+            while batch := list(islice(prepared, batch_size)):
+                texts = [item["text"] for item in batch]
+                vectors = self.embedder.embed(texts)
+                if len(vectors) != len(texts):
+                    raise RuntimeError(
+                        "Embedding provider returned an unexpected number of vectors."
+                    )
+                for item, vector in zip(batch, vectors, strict=True):
+                    yield {
+                        "chunk_id": str(uuid.uuid4()),
+                        "page_number": item["page_number"],
+                        "chunk_index": chunk_index,
+                        "text": item["text"],
+                        "embedding": vector.astype(float).tolist(),
+                        "modality": item["modality"],
+                        "metadata": item["metadata"],
+                        "asset_path": item["asset_path"],
+                    }
+                    chunk_index += 1
+
         document_id = str(uuid.uuid4())
-        stored = [{
-            "chunk_id": str(uuid.uuid4()), "page_number": item["page_number"],
-            "chunk_index": index, "text": item["text"],
-            "embedding": vector.astype(float).tolist(), "modality": item["modality"],
-            "metadata": item["metadata"], "asset_path": item["asset_path"],
-        } for index, (item, vector) in enumerate(zip(prepared, vectors, strict=True))]
-        self.store.add_document(document_id, Path(filename).name, page_count, stored)
+        filename = Path(filename).name
+        try:
+            chunk_count = self.store.add_document_stream(
+                document_id, filename, page_count, embedded_items(), batch_size=batch_size
+            )
+        except Exception:
+            # Figure assets are uniquely named for this ingestion; remove them if the
+            # corresponding database transaction cannot be committed.
+            for element in elements:
+                if element.asset_path and Path(element.asset_path).name == element.asset_path:
+                    (self.settings.asset_dir / element.asset_path).unlink(missing_ok=True)
+            raise
+
+        if chunk_count == 0:
+            raise ValueError("No searchable evidence was extracted from the PDF.")
+
+        modality_counts = {"text": 0, "table": 0, "image": 0}
+        for item in self.store.get_chunks([document_id]):
+            modality_counts[item["modality"]] = modality_counts.get(item["modality"], 0) + 1
         return {
-            "document_id": document_id, "filename": Path(filename).name,
-            "page_count": page_count, "chunk_count": len(stored), "status": "indexed",
-            "modality_counts": {
-                kind: sum(item["modality"] == kind for item in stored)
-                for kind in ("text", "table", "image")
-            },
+            "document_id": document_id, "filename": filename,
+            "page_count": page_count, "chunk_count": chunk_count, "status": "indexed",
+            "modality_counts": modality_counts,
         }
 
 
