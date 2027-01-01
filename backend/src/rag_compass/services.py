@@ -31,6 +31,7 @@ class DocumentService:
             for element in elements if element.modality == "text"
         )
         batch_size = max(1, self.settings.embedding_batch_size)
+        modality_counts = {"text": 0, "table": 0, "image": 0}
 
         def prepared_items():
             for chunk in iter_chunk_pages(
@@ -64,6 +65,7 @@ class DocumentService:
                         "Embedding provider returned an unexpected number of vectors."
                     )
                 for item, vector in zip(batch, vectors, strict=True):
+                    modality_counts[item["modality"]] += 1
                     yield {
                         "chunk_id": str(uuid.uuid4()),
                         "page_number": item["page_number"],
@@ -90,12 +92,6 @@ class DocumentService:
                     (self.settings.asset_dir / element.asset_path).unlink(missing_ok=True)
             raise
 
-        if chunk_count == 0:
-            raise ValueError("No searchable evidence was extracted from the PDF.")
-
-        modality_counts = {"text": 0, "table": 0, "image": 0}
-        for item in self.store.get_chunks([document_id]):
-            modality_counts[item["modality"]] = modality_counts.get(item["modality"], 0) + 1
         return {
             "document_id": document_id, "filename": filename,
             "page_count": page_count, "chunk_count": chunk_count, "status": "indexed",
