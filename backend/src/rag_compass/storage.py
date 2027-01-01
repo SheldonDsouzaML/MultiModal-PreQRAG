@@ -103,6 +103,8 @@ class SQLiteStore:
             if batch:
                 db.executemany(insert_sql, batch)
                 count += len(batch)
+            if count == 0:
+                raise ValueError("Cannot store a document without searchable chunks.")
         return count
 
     def add_document(
