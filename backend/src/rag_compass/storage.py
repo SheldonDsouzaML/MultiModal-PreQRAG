@@ -1,5 +1,5 @@
 """SQLite persistence for documents and multimodal evidence elements."""
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 import json
 import sqlite3
@@ -60,24 +60,55 @@ class SQLiteStore:
                 "CREATE INDEX IF NOT EXISTS idx_chunks_modality ON chunks(modality)"
             )
 
-    def add_document(
-        self, document_id: str, filename: str, page_count: int, chunks: list[dict[str, Any]]
-    ) -> None:
+    @staticmethod
+    def _chunk_row(document_id: str, item: dict[str, Any]) -> tuple:
+        return (
+            item["chunk_id"], document_id, item["page_number"], item["chunk_index"],
+            item["text"], json.dumps(item["embedding"]), item.get("modality", "text"),
+            json.dumps(item.get("metadata", {})), item.get("asset_path"),
+        )
+
+    def add_document_stream(
+        self,
+        document_id: str,
+        filename: str,
+        page_count: int,
+        chunks: Iterable[dict[str, Any]],
+        batch_size: int = 64,
+    ) -> int:
+        """Persist a chunk iterator atomically, buffering at most one database batch.
+
+        If producing or inserting any chunk fails, SQLite rolls back the document and
+        every chunk inserted by this operation.
+        """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
+
+        insert_sql = """INSERT INTO chunks
+            (chunk_id,document_id,page_number,chunk_index,text,embedding_json,
+             modality,metadata_json,asset_path) VALUES (?,?,?,?,?,?,?,?,?)"""
+        count = 0
+        batch: list[tuple] = []
         with self._connection() as db:
             db.execute(
                 "INSERT INTO documents(document_id, filename, page_count) VALUES (?, ?, ?)",
                 (document_id, filename, page_count),
             )
-            db.executemany(
-                """INSERT INTO chunks
-                (chunk_id,document_id,page_number,chunk_index,text,embedding_json,
-                 modality,metadata_json,asset_path) VALUES (?,?,?,?,?,?,?,?,?)""",
-                [(
-                    item["chunk_id"], document_id, item["page_number"], item["chunk_index"],
-                    item["text"], json.dumps(item["embedding"]), item.get("modality", "text"),
-                    json.dumps(item.get("metadata", {})), item.get("asset_path"),
-                ) for item in chunks],
-            )
+            for item in chunks:
+                batch.append(self._chunk_row(document_id, item))
+                if len(batch) >= batch_size:
+                    db.executemany(insert_sql, batch)
+                    count += len(batch)
+                    batch.clear()
+            if batch:
+                db.executemany(insert_sql, batch)
+                count += len(batch)
+        return count
+
+    def add_document(
+        self, document_id: str, filename: str, page_count: int, chunks: list[dict[str, Any]]
+    ) -> None:
+        self.add_document_stream(document_id, filename, page_count, chunks)
 
     def list_documents(self) -> list[dict[str, Any]]:
         with self._connection() as db:
